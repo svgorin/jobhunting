@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "schema_version": "1.25.0",
-  "file_version": "v28",
+  "schema_version": "1.26.0",
+  "file_version": "v29",
   "meta": {
     "owner": "Sergey Gorin",
     "purpose": "Comprehensive Single Source of Truth (facts, verified bricks, confirmed hard restrictions, narrative extensions, outreach templates, and validation rules) for deterministic CV/Cover Letter generation and auditing",
@@ -9,8 +9,8 @@
     "fail_fast_on_missing_jd_requirements": true,
     "fail_fast_on_restriction_violation": true,
     "forbid_hallucination_or_inference": true,
-    "versioning_policy": "Always apply subsequent amendments to the latest JSON file version and generate a new incremental version file (e.g., sergey_gorin_profile-v27.json -> sergey_gorin_profile-v28.json).",
-    "cv_tailoring_source_policy": "Whenever asked to tailor a CV, cover letter, or application response, ALWAYS load and compile strictly from the latest incremental version of sergey_gorin_profile-vN.json (currently v28)."
+    "versioning_policy": "Always apply subsequent amendments to the latest JSON file version and generate a new incremental version file (e.g., sergey_gorin_profile-v28.json -> sergey_gorin_profile-v29.json).",
+    "cv_tailoring_source_policy": "Whenever asked to tailor a CV, cover letter, or application response, ALWAYS load and compile strictly from the latest incremental version of sergey_gorin_profile-vN.json (currently v29)."
   },
   "identity": {
     "full_name": "Sergey Gorin",
@@ -571,7 +571,14 @@
       "location": "Moscow, Russia",
       "start_date": "2008-07",
       "end_date": "2021-09",
-      "domain": "National Airlines Clearing, Settlement, Electronic Ticketing, Payments, Credit Card Processing & Civil Aviation Statutory Reporting",
+      "domain": "Russian Civil Aviation Settlement Clearing System, Electronic Ticketing, Payments, Credit Card Processing & Civil Aviation Statutory Reporting",
+      "project_naming_rules": {
+        "canonical_system_name": "Russian civil aviation settlement clearing system",
+        "forbidden_system_names": [
+          "National Settlement Infrastructure",
+          "National Airlines Settlements system"
+        ]
+      },
       "tech_stack": [
         "C#",
         ".NET Core",
@@ -601,7 +608,7 @@
       "xyz_bullets": [
         {
           "id": "tch_b1",
-          "text": "Architected and built the National Airlines Settlements system and core production codebase from 0 to 1, interconnecting ~800 institutional participants (airlines, banks, travel agencies) with 99.99% availability and zero ledger drift across billions in annual volume",
+          "text": "Conceived, designed, and directed the continuous engineering of the Russian civil aviation settlement clearing system (TCH) from 0 to 1, processing high-volume multi-party distributions across 800+ institutional participants (airlines, banks, travel agencies) with 99.99% availability and zero ledger drift (100% financial accuracy) across billions in annual volume",
           "tags": [
             "clearing",
             "settlement",
@@ -719,7 +726,7 @@
   "narrative_bricks": {
     "executive_summaries": {
       "full_stack_ic": "Hands-on Full-Stack Software Engineer & Distributed Systems Architect with 20+ years of experience (30+ years total systems and enterprise engineering) taking complex, seemingly impossible engineering challenges from 0 to 1—working directly with business stakeholders to shape requirements and deliver customer-focused, mission-critical payment platforms and financial settlement rails. Deep production mastery across C# / .NET Core, TypeScript, and PostgreSQL. Proven track record consolidating legacy stacks into clean, shared platform services with zero downtime, enforcing OWASP security controls, and establishing Operability-First standards.",
-      "solutions_architect_enterprise": "Business-outcome-driven Principal Solutions Architect operating at the intersection of high-scale software engineering, commercial alignment, and 24/7 production operations. Combines executive leadership—directing national-scale settlement networks (~800 institutional participants) and enterprise financial platforms—with deep hands-on expertise in cloud modernization, total cost of ownership (TCO) governance, and regulatory compliance (PCI DSS v3.2). Champions a 'Production-First' architectural philosophy delivering deterministic performance and zero transactional drift.",
+      "solutions_architect_enterprise": "Business-outcome-driven Principal Solutions Architect operating at the intersection of high-scale software engineering, commercial alignment, and 24/7 production operations. Combines executive leadership—directing the Russian civil aviation settlement clearing system (~800 institutional participants) and enterprise financial platforms—with deep hands-on expertise in cloud modernization, total cost of ownership (TCO) governance, and regulatory compliance (PCI DSS v3.2). Champions a 'Production-First' architectural philosophy delivering deterministic performance and zero transactional drift.",
       "solutions_architect_scaleup": "Solutions Architect and Engineering Leader known for aligning complex distributed architectures directly with commercial objectives and operational excellence. Proven track record directing multi-party clearing ecosystems and mission-critical financial platforms, serving as the trusted technical bridge between executive stakeholders, external clients, and engineering squads. Adept at taking ambiguous, high-level business ideas and engineering them from scratch into resilient, production-ready systems.",
       "payments_and_fintech_rails": "Senior Core Platform Engineer and Distributed Systems Architect specializing in mission-critical payment rails, double-entry financial ledgers, automated bank reconciliation, and high-volume transactional SaaS backends. Deep mastery of asynchronous event-driven processing (Kafka, RabbitMQ), relational query optimization (PostgreSQL, SQL Server), and PCI DSS Level 1 security controls.",
       "operability_first_philosophy": "Champions an Operability-First Architecture rooted in 24/7 mission-critical production environments—evaluating distributed systems not only by throughput or clean abstractions, but by mean time to resolution (MTTR) under incident pressure through end-to-end distributed causality (TraceId/SpanId), semantic structured logging, and deterministic failure isolation."
@@ -756,13 +763,13 @@
   "outreach_and_positioning": {
     "pitch_rules": [
       "Never copy job description sentences verbatim.",
-      "Lead with concrete production proof (e.g., TCH 800 endpoints / 4,000 aviation companies / 99.99% uptime / PCI DSS / GDS & NDC e-ticketing, ICE pipelines / Rust+WASM, Aspire 0-to-1 SaaS + live Australian CEO phone reference).",
+      "Lead with concrete production proof (e.g., TCH Russian civil aviation settlement clearing system across 800+ participants / 4,000 aviation companies / 99.99% uptime / PCI DSS / GDS & NDC e-ticketing, ICE pipelines / Rust+WASM, Aspire 0-to-1 SaaS + live Australian CEO phone reference).",
       "Explicitly frame hands-on individual contributor coding capability alongside architectural depth.",
       "When targeting US roles, proactively highlight Australian citizenship and US E-3 visa eligibility (no lottery, fast 7-day LCA, zero USCIS sponsorship fees) alongside openness to US relocation or B2B remote engagement.",
       "When targeting Australian roles, highlight unrestricted Australian work rights and long-term Australian FinTech/SaaS delivery (Aspire Benefits Management) with live Australian CEO reference."
     ],
     "reusable_outreach_angles": {
-      "payments_and_transaction_rails": "Building systems that authorize, settle, and reconcile real money under strict regulatory constraints has been the core of my career. As Chief Architect at TCH, I engineered a national settlement platform from scratch connecting ~800 financial and aviation endpoints with 99.99% availability, zero ledger drift, and full PCI DSS v3.2 certification. At Aspire Benefits Management, I architected automated bank feed reconciliation and statutory disbursement rails (with the Australian Founder & CEO available for a live phone reference).",
+      "payments_and_transaction_rails": "Building systems that authorize, settle, and reconcile real money under strict regulatory constraints has been the core of my career. As Chief Architect at TCH, I conceived, designed, and directed the continuous engineering of the Russian civil aviation settlement clearing system from scratch, processing high-volume multi-party distributions across 800+ institutional participants with 99.99% availability, 100% financial accuracy (zero ledger drift), and full PCI DSS v3.2 certification. At Aspire Benefits Management, I architected automated bank feed reconciliation and statutory disbursement rails (with the Australian Founder & CEO available for a live phone reference).",
       "dotnet_and_fullstack_product": "My background centers on hands-on C# / .NET Core architecture, modern React/Angular/TypeScript frontends, and high-throughput SQL Server/PostgreSQL systems. Most recently at Intercontinental Exchange (ICE), I optimized portfolio analytics pipelines from minutes to seconds and introduced Rust/WebAssembly frontend architectures processing millions of trades, while integrating custom MCP server workflows into production engineering.",
       "recruiter_availability_note": "Australian & Israeli citizen currently based in Tel Aviv-Yafo (Jaffa), targeting Remote (Australia, US, EMEA), Tel Aviv Red Line hybrid, or US relocation roles (E-3 visa eligible — no lottery, fast LCA) in English-speaking engineering teams.",
       "us_e3_and_remote_pitch": "As an Australian citizen, I hold unrestricted Australian work rights and qualify for the US E-3 specialty occupation visa—requiring no lottery, no USCIS petition fees, and only a ~7-day Department of Labor LCA—making me immediately deployable for US relocation or cross-border B2B remote engineering.",
@@ -775,7 +782,8 @@
     "forbidden_patterns": [
       "Copying job description sentences verbatim",
       "Generic openings (e.g., 'I am thrilled to apply', 'With my proven track record')",
-      "Any skill, metric, or project not explicitly listed in verified_skills or experience_bricks"
+      "Any skill, metric, or project not explicitly listed in verified_skills or experience_bricks",
+      "Referring to TCH's clearing system as 'National Settlement Infrastructure' or 'National Airlines Settlements system' (always use 'Russian civil aviation settlement clearing system')"
     ],
     "required_elements": [
       "Direct alignment between candidate's verified domain/stack and the company's core engineering problem",
@@ -785,9 +793,9 @@
     ]
   },
   "validation_protocol": {
-    "step_0_versioning_discipline": "Always load the latest incremental version of sergey_gorin_profile-vN.json (currently v28) as the Single Source of Truth for BOTH profile amendments (incrementing -vN on every update) AND CV/cover letter tailoring.",
+    "step_0_versioning_discipline": "Always load the latest incremental version of sergey_gorin_profile-vN.json (currently v29) as the Single Source of Truth for BOTH profile amendments (incrementing -vN on every update) AND CV/cover letter tailoring.",
     "step_1_constraint_hard_gate": "Check JD against constraints_and_preferences.confirmed_hard_restrictions BEFORE skill matching: (a) English-only workplace (HALT if Hebrew required), (b) Remote or Tel Aviv Light Rail Red Line (Shalma/Salame to Ramat Gan) commute, and (c) Zero overlap with ICE competitors, ICE IPA clients (including major Israeli banks), or ICE IPA subcontractors (including Vector Risk) prior to 2027-12-02. If ANY restriction is violated, HALT immediately and output: 'ERROR: Confirmed restriction violated — {restriction_detail}.'",
     "step_2_jd_gap_check": "Compare every required tool, language, framework, certification, and domain requirement in the JD against verified_skills, certifications_and_standards, languages, education, and experience_bricks. If ANY required item is missing, HALT immediately and output: 'ERROR: Required {tool|language|experience|credential} \"{item}\" is required by the JD but missing in the stored profile.'",
-    "step_3_artifact_audit": "Confirm email == 'svgorin@gmail.com', linkedin == 'https://www.linkedin.com/in/sergey-gorin-93033a/', zero Hebrew claims, and zero unverified bullets."
+    "step_3_artifact_audit": "Confirm email == 'svgorin@gmail.com', linkedin == 'https://www.linkedin.com/in/sergey-gorin-93033a/', zero Hebrew claims, consistent naming of 'Russian civil aviation settlement clearing system' (never 'National Settlement Infrastructure'), and zero unverified bullets."
   }
 }
