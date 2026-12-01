@@ -1,0 +1,189 @@
+// Background Service Worker for Job Hunting Agent Extension
+import { PostJobResponse, StoredCaptureError } from "./types";
+
+const API_BASE = "http://localhost:5005";
+const MENU_CAPTURE_ID = "capture-job-description";
+const LAST_ERROR_STORAGE_KEY = "lastCaptureError";
+
+// 1x1 transparent PNG data URI so Chrome notifications always render reliably
+const NOTIFICATION_ICON =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.create({
+    id: MENU_CAPTURE_ID,
+    title: "Capture Job Description & Send to Agent",
+    contexts: ["page", "selection"],
+  });
+});
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === MENU_CAPTURE_ID && tab?.id) {
+    await handleCaptureFromTab(tab.id);
+  }
+});
+
+async function parseApiJson(res: Response): Promise<PostJobResponse> {
+  const rawText = await res.text();
+  if (!rawText) {
+    return {
+      success: false,
+      errorCode: `HTTP_${res.status}`,
+      error: `Agent returned HTTP ${res.status} ${res.statusText || ""}`.trim(),
+    };
+  }
+  try {
+    const parsed = JSON.parse(rawText);
+    if (typeof parsed === "object" && parsed !== null) {
+      return {
+        ...parsed,
+        success: Boolean(parsed.success),
+        error: parsed.error || parsed.detail || parsed.title || undefined,
+      };
+    }
+    return { success: false, errorCode: `HTTP_${res.status}`, error: String(parsed) };
+  } catch {
+    return {
+      success: false,
+      errorCode: `HTTP_${res.status}`,
+      error: rawText.slice(0, 400),
+    };
+  }
+}
+
+function buildErrorNotification(data: PostJobResponse, httpStatus: number): { title: string; message: string } {
+  const violations = data.restrictionViolations ?? [];
+  const missingReqs = data.missingRequirements ?? [];
+  const missingFields = data.missingFields ?? [];
+
+  if (violations.length > 0 && missingReqs.length > 0) {
+    const vText = violations.map((v) => `${v.rule || v.category}: ${v.detail}`).join("; ");
+    const mText = missingReqs.map((m) => m.item).join(", ");
+    return {
+      title: "Rejected — Restrictions & Missing Skills",
+      message: `${vText} | Missing required: ${mText}`,
+    };
+  }
+
+  if (violations.length > 0) {
+    const summary = violations.map((v) => `${v.rule || v.category}: ${v.detail}`).join(" | ");
+    return {
+      title: "Restriction Violation",
+      message: summary,
+    };
+  }
+
+  if (missingReqs.length > 0) {
+    const summary = missingReqs.map((m) => `${m.item} (${m.type || "skill"})`).join(", ");
+    return {
+      title: "Missing Required Skills",
+      message: `Missing required from profile: ${summary}`,
+    };
+  }
+
+  if (data.isDuplicate) {
+    return {
+      title: "Duplicate Application",
+      message: data.error || `Duplicate application detected for ${data.company || ""} ${data.position || ""}`.trim(),
+    };
+  }
+
+  if (missingFields.length > 0) {
+    return {
+      title: "Missing JD Fields",
+      message: data.error || `Missing fields: ${missingFields.join(", ")}`,
+    };
+  }
+
+  return {
+    title: `Agent Error (HTTP ${httpStatus})`,
+    message: data.error || "Agent processing failed.",
+  };
+}
+
+async function handleCaptureFromTab(tabId: number) {
+  try {
+    let response: { text?: string; url?: string } | undefined;
+    try {
+      response = await chrome.tabs.sendMessage(tabId, { action: "EXTRACT_JD" });
+    } catch {
+      await chrome.scripting.executeScript({
+        target: { tabId },
+        files: ["content.js"],
+      });
+      response = await chrome.tabs.sendMessage(tabId, { action: "EXTRACT_JD" });
+    }
+
+    if (!response || !response.text) {
+      const err: StoredCaptureError = {
+        errorCode: "EXTRACT_FAILED",
+        error: "Could not extract job description text from the current page.",
+        timestamp: new Date().toISOString(),
+      };
+      await chrome.storage.local.set({ [LAST_ERROR_STORAGE_KEY]: err });
+      showNotification("Extraction Error", err.error);
+      return;
+    }
+
+    showNotification("Processing", "Sending job description to Agent at localhost:5005...");
+
+    const apiResponse = await fetch(`${API_BASE}/api/job-description`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        content: response.text,
+        sourceUrl: response.url,
+      }),
+    });
+
+    const data = await parseApiJson(apiResponse);
+
+    if (apiResponse.ok && data.success) {
+      await chrome.storage.local.remove(LAST_ERROR_STORAGE_KEY);
+      showNotification(
+        "Application Created!",
+        `Tailored CV & Cover Letter generated for ${data.company} - ${data.position}`
+      );
+    } else {
+      const storedError: StoredCaptureError = {
+        httpStatus: apiResponse.status,
+        errorCode: data.errorCode || (data.isDuplicate ? "DUPLICATE_APPLICATION" : `HTTP_${apiResponse.status}`),
+        error: data.error || "Agent processing failed.",
+        company: data.company,
+        position: data.position,
+        location: data.location,
+        isDuplicate: data.isDuplicate,
+        existingRecordId: data.existingRecordId,
+        missingFields: data.missingFields,
+        restrictionViolations: data.restrictionViolations,
+        missingRequirements: data.missingRequirements,
+        timestamp: new Date().toISOString(),
+      };
+      await chrome.storage.local.set({ [LAST_ERROR_STORAGE_KEY]: storedError });
+
+      const notif = buildErrorNotification(data, apiResponse.status);
+      showNotification(notif.title, notif.message);
+    }
+  } catch (err: any) {
+    const errMsg = `Ensure JobHuntingAgent is running on port 5005. (${err?.message || err})`;
+    const storedError: StoredCaptureError = {
+      errorCode: "CONNECTION_FAILED",
+      error: errMsg,
+      timestamp: new Date().toISOString(),
+    };
+    await chrome.storage.local.set({ [LAST_ERROR_STORAGE_KEY]: storedError });
+    showNotification("Connection Failed", errMsg);
+  }
+}
+
+function showNotification(title: string, message: string) {
+  chrome.notifications.create({
+    type: "basic",
+    iconUrl: NOTIFICATION_ICON,
+    title: `[JobHunting Agent] ${title}`,
+    message: message.length > 350 ? `${message.slice(0, 347)}...` : message,
+    priority: 2,
+  });
+}

@@ -1,0 +1,20 @@
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# SQLite runtime databases
+*.db
+*.db-shm
+*.db-wal
+
+# Node / Bun / Chrome extension build outputs
+node_modules/
+chrome-extension/node_modules/
+chrome-extension/dist/
+bun.lock
+
+# Office temporary lock files
+~$*

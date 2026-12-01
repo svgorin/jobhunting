@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Job Hunting Applications</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <div class="header-left">
+      <div class="logo">🎯 Job Hunting Agent</div>
+      <div id="connectionStatus" class="status-badge connecting">Connecting...</div>
+      <div id="profileBadge" class="profile-badge hidden" title="Active Candidate Profile"></div>
+    </div>
+    <div class="header-right">
+      <button id="captureBtn" class="btn btn-primary" title="Capture JD from active tab and generate documents">
+        📥 Capture Active Tab
+      </button>
+      <button id="refreshBtn" class="btn btn-secondary" title="Refresh application list">
+        🔄 Refresh
+      </button>
+    </div>
+  </header>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <section id="errorBanner" class="error-banner hidden" role="alert">
+    <div class="error-banner-header">
+      <div class="error-banner-title-wrap">
+        <span id="errorBannerIcon" class="error-banner-icon">⛔</span>
+        <span id="errorBannerTitle" class="error-banner-title">Error</span>
+        <span id="errorBannerCode" class="error-banner-code"></span>
+      </div>
+      <button id="dismissErrorBtn" class="error-dismiss-btn" title="Dismiss error">✕</button>
+    </div>
+    <div id="errorBannerTarget" class="error-banner-target hidden"></div>
+    <div id="errorBannerBody" class="error-banner-body"></div>
+  </section>
+
+  <main>
+    <div class="table-container">
+      <table id="applicationsTable">
+        <thead>
+          <tr>
+            <th>Company & Position</th>
+            <th>Date</th>
+            <th>CV</th>
+            <th>Cover Letter</th>
+            <th>Status / Action</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody">
+          <tr>
+            <td colspan="5" class="placeholder-row">Loading applications...</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </main>
+
+  <footer>
+    <span id="summaryText">0 applications</span>
+    <span class="api-label">API: <a href="http://localhost:5005" target="_blank">http://localhost:5005</a></span>
+  </footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

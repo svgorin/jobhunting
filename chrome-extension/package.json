@@ -1,0 +1,14 @@
+{
+  "name": "jobhunting-chrome-extension",
+  "version": "1.0.0",
+  "description": "Chrome Extension for Job Hunting Agent (Capture JD, Grid of Applications, CV & Cover Letter Download)",
+  "type": "module",
+  "scripts": {
+    "build": "bun run build.ts",
+    "watch": "bun run build.ts --watch"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.308",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,83 @@
+export interface JobApplication {
+  id: number;
+  jobHash: string;
+  company: string;
+  position: string;
+  location?: string | null;
+  recruiter?: string | null;
+  dateGenerated: string;
+  cvFileName: string;
+  cvPath: string;
+  coverLetterFileName: string;
+  coverLetterPath: string;
+  folderDirectory: string;
+  status: string;
+  submissionDateTime?: string | null;
+  rawJobDescription?: string | null;
+  createdAt: string;
+}
+
+export interface RestrictionViolation {
+  category: string;
+  rule: string;
+  detail: string;
+}
+
+export interface MissingRequirement {
+  type: string;
+  item: string;
+  detail: string;
+}
+
+export interface PostJobResponse {
+  success: boolean;
+  errorCode?: string;
+  error?: string;
+  detail?: string;
+  title?: string;
+  applicationId?: number;
+  company?: string | null;
+  position?: string | null;
+  location?: string | null;
+  recruiter?: string | null;
+  dateGenerated?: string;
+  folder?: string;
+  cvPdf?: string;
+  coverLetterPdf?: string;
+  cvFileName?: string;
+  coverLetterFileName?: string;
+  status?: string;
+  submissionDateTime?: string;
+  isDuplicate?: boolean;
+  existingRecordId?: number | null;
+  missingFields?: string[] | null;
+  restrictionViolations?: RestrictionViolation[] | null;
+  missingRequirements?: MissingRequirement[] | null;
+}
+
+export interface AgentStatusResponse {
+  status: string;
+  port: number;
+  totalApplications: number;
+  hasLearnedProfile: boolean;
+  lastProfileUpdate?: string | null;
+  activeProfileFile?: string | null;
+  activeProfileVersion?: string | null;
+  watchingFolder?: string | null;
+  isWatching?: boolean;
+}
+
+export interface StoredCaptureError {
+  httpStatus?: number;
+  errorCode: string;
+  error: string;
+  company?: string | null;
+  position?: string | null;
+  location?: string | null;
+  isDuplicate?: boolean;
+  existingRecordId?: number | null;
+  missingFields?: string[] | null;
+  restrictionViolations?: RestrictionViolation[] | null;
+  missingRequirements?: MissingRequirement[] | null;
+  timestamp: string;
+}

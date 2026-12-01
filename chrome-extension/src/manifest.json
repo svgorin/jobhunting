@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "Job Hunting Assistant",
+  "version": "1.0.0",
+  "description": "Capture job descriptions and manage applications with the local Job Hunting Agent",
+  "permissions": [
+    "activeTab",
+    "contextMenus",
+    "scripting",
+    "storage",
+    "notifications"
+  ],
+  "host_permissions": [
+    "http://localhost:5005/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Job Hunting Agent"
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
