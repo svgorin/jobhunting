@@ -70,6 +70,7 @@ namespace JobHuntingAgent.Services
         public List<string> KeyRequirements { get; set; } = new();
         public List<string> TechStack { get; set; } = new();
         public string? CompanyMission { get; set; }
+        public string? CleanedJobDescription { get; set; }
     }
 
     public class TailoredGenerationResponse
@@ -123,20 +124,17 @@ namespace JobHuntingAgent.Services
                 };
             }
 
-            // Clean content if HTML
-            string cleanedText = rawContent.Contains("<") && rawContent.Contains(">")
+            // Clean raw HTML tags if HTML was submitted
+            string rawCleanedText = rawContent.Contains("<") && rawContent.Contains(">")
                 ? DocumentReaders.ReadCleanHtml(rawContent)
                 : rawContent.Trim();
-
-            // Compute hash for duplicate detection
-            string jobHash = ComputeContentHash(cleanedText);
 
             // Step 1: Ensure candidate profile is learned
             var candidateProfile = await _learner.LearnFromWorkspaceAsync();
 
-            // Step 2: Extract structured fields from JD with Gemini
-            Console.WriteLine("[Processor] Extracting job fields with Gemini...");
-            var extracted = await ExtractJobDetailsAsync(cleanedText);
+            // Step 2: Extract structured fields & brush out webpage noise with Gemini
+            Console.WriteLine("[Processor] Extracting job fields & brushing out page noise with Gemini...");
+            var extracted = await ExtractJobDetailsAsync(rawCleanedText);
 
             // Step 3: Validate required fields
             var missing = new List<string>();
@@ -161,6 +159,15 @@ namespace JobHuntingAgent.Services
 
             string company = extracted.Company!.Trim();
             string position = extracted.Position!.Trim();
+
+            // Build clean canonical JD strictly limited to Position Title, Company, (Location), and Job Description per se
+            string jdBody = !string.IsNullOrWhiteSpace(extracted.CleanedJobDescription)
+                ? extracted.CleanedJobDescription.Trim()
+                : rawCleanedText;
+            string cleanedText = FormatCanonicalJobDescription(position, company, extracted.Location, jdBody);
+
+            // Compute hash on the noise-brushed JD for reliable duplicate detection
+            string jobHash = ComputeContentHash(cleanedText);
 
             // Step 4: Duplicate detection
             var (isDuplicate, existingRecord) = _db.CheckDuplicate(jobHash, company, position);
@@ -264,7 +271,13 @@ namespace JobHuntingAgent.Services
             PdfGenerator.GenerateCvPdf(tailored.Cv, cvPdfPath);
             PdfGenerator.GenerateCoverLetterPdf(tailored.CoverLetter, coverLetterPdfPath);
 
-            // Step 7: Record in SQLite DB
+            // Compress PDFs before storing as binary BLOBs in SQLite
+            byte[] rawCvBytes = await System.IO.File.ReadAllBytesAsync(cvPdfPath);
+            byte[] rawClBytes = await System.IO.File.ReadAllBytesAsync(coverLetterPdfPath);
+            byte[] compressedCvBytes = PdfCompression.Compress(rawCvBytes);
+            byte[] compressedClBytes = PdfCompression.Compress(rawClBytes);
+
+            // Step 7: Record in SQLite DB (with compressed binary CV and Cover Letter PDFs)
             string nowIso = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
             var record = new JobApplicationRecord
             {
@@ -276,22 +289,33 @@ namespace JobHuntingAgent.Services
                 DateGenerated = dateStr,
                 CvFileName = cvPdfName,
                 CvPath = cvPdfPath,
+                Cv = compressedCvBytes,
                 CoverLetterFileName = coverLetterPdfName,
                 CoverLetterPath = coverLetterPdfPath,
+                CoverLetter = compressedClBytes,
                 FolderDirectory = folderPath,
                 Status = "Applied",
                 SubmissionDateTime = nowIso,
-                RawJobDescription = cleanedText.Length > 2000 ? cleanedText.Substring(0, 2000) + "..." : cleanedText,
+                JobDescription = cleanedText,
+                JobDescriptionPath = jdDumpPath,
+                SourceUrl = !string.IsNullOrWhiteSpace(sourceIdentifier)
+                            && (sourceIdentifier.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                                || sourceIdentifier.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    ? sourceIdentifier
+                    : null,
+                RawJobDescription = null,
                 CreatedAt = nowIso
             };
 
             int appId = _db.SaveApplication(record);
+            int rawJdBytes = Encoding.UTF8.GetByteCount(cleanedText);
 
             Console.ForegroundColor = ConsoleColor.Green;
             Console.WriteLine($"[Processor] Successfully created application record #{appId}!");
             Console.WriteLine($"  - Folder: {folderPath}");
-            Console.WriteLine($"  - CV: {cvPdfName}");
-            Console.WriteLine($"  - Cover Letter: {coverLetterPdfName}");
+            Console.WriteLine($"  - JD: JobDescription.txt (DB binary: {rawJdBytes:N0} -> {record.JobDescriptionCompressedBytes:N0} bytes)");
+            Console.WriteLine($"  - CV: {cvPdfName} (DB binary: {rawCvBytes.Length:N0} -> {compressedCvBytes.Length:N0} bytes)");
+            Console.WriteLine($"  - Cover Letter: {coverLetterPdfName} (DB binary: {rawClBytes.Length:N0} -> {compressedClBytes.Length:N0} bytes)");
             Console.ResetColor();
 
             return new JobProcessingResult
@@ -322,18 +346,28 @@ namespace JobHuntingAgent.Services
             }
 
             var client = new Client(apiKey: _config.ApiKey);
+            string inputText = jdText.Length > 25000 ? jdText.Substring(0, 25000) : jdText;
             string prompt = $@"
-Extract the job posting details from the text below.
-Be very accurate. Identify:
+You are extracting a single job posting from raw web page text.
+Be very accurate and brush out ALL web page noise.
+
+Identify:
 1. Company name (e.g. Houzz, Google, Canonical, etc.)
 2. Position title (e.g. Senior Full Stack Software Engineer - Payments)
-3. Location (e.g. Israel (Remote), Tel Aviv, etc.)
+3. Location & work mode if mentioned (e.g. Israel (Remote), Tel Aviv (Hybrid), New York (On-site))
 4. Recruiter or hiring manager name if mentioned (otherwise null)
 5. Core technical requirements & tech stack
 6. Company mission or domain
+7. `cleanedJobDescription`: The job description PER SE for this role ONLY — faithful, clean plain text preserving the real role summary, responsibilities, mandatory & preferred requirements/qualifications, tech stack, language/location/work-mode notes, and benefits.
+   STRICTLY REMOVE all web page chrome and noise:
+   - Site navigation menus, search bars, login/sign-in prompts, breadcrumbs
+   - Action buttons ('Easy Apply', 'Apply now', 'Save', 'Share', 'Show more', 'See more')
+   - LinkedIn/portal widgets ('People also viewed', 'Similar jobs', 'Premium insights', 'How you match', 'Try Premium', applicant counts, 'Posted X days ago', 'Actively reviewing applicants')
+   - Cookie banners, legal footers, copyright notices, social links, unrelated job cards or ads
+   Do NOT invent or drop any real job requirement, restriction, language requirement, or responsibility from the target job description.
 
-Job Description Text:
-{jdText}
+Raw Web Page / Job Text:
+{inputText}
 
 Respond ONLY with valid JSON matching this schema:
 {{
@@ -343,7 +377,8 @@ Respond ONLY with valid JSON matching this schema:
   ""recruiter"": null,
   ""keyRequirements"": [""...""],
   ""techStack"": [""...""],
-  ""companyMission"": ""...""
+  ""companyMission"": ""..."",
+  ""cleanedJobDescription"": ""...""
 }}
 If company or position cannot be identified from the text, set them to null.";
 
@@ -352,7 +387,7 @@ If company or position cannot be identified from the text, set them to null.";
                 var response = await client.Models.GenerateContentAsync(
                     model: _config.ModelName,
                     contents: prompt,
-                    config: new GenerateContentConfig { Temperature = 0.1f }
+                    config: new GenerateContentConfig { Temperature = 0.0f }
                 );
 
                 string text = response.Text ?? "";
@@ -709,6 +744,20 @@ Return ONLY a single valid JSON object strictly matching this schema:
             if (locMatch.Success) details.Location = locMatch.Groups[1].Value.Trim();
 
             return details;
+        }
+
+        private static string FormatCanonicalJobDescription(string position, string company, string? location, string jdBody)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine($"Position Title: {position}");
+            sb.AppendLine($"Company: {company}");
+            if (!string.IsNullOrWhiteSpace(location))
+            {
+                sb.AppendLine($"Location: {location.Trim()}");
+            }
+            sb.AppendLine();
+            sb.Append(jdBody.Trim());
+            return sb.ToString();
         }
 
         private static string ComputeContentHash(string content)

@@ -1,0 +1,735 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "schema_version": "1.5.0",
+  "file_version": "v6",
+  "meta": {
+    "owner": "Sergey Gorin",
+    "purpose": "Comprehensive Single Source of Truth (facts, verified bricks, confirmed hard restrictions, narrative extensions, outreach templates, and validation rules) for deterministic CV/Cover Letter generation and auditing",
+    "strict_mode": true,
+    "fail_fast_on_missing_jd_requirements": true,
+    "fail_fast_on_restriction_violation": true,
+    "forbid_hallucination_or_inference": true,
+    "versioning_policy": "Always apply subsequent amendments to the latest JSON file version and generate a new incremental version file (e.g., sergey_gorin_profile-v5.json -> sergey_gorin_profile-v6.json).",
+    "cv_tailoring_source_policy": "Whenever asked to tailor a CV, cover letter, or application response, ALWAYS load and compile strictly from the latest incremental version of sergey_gorin_profile-vN.json (currently v6)."
+  },
+  "identity": {
+    "full_name": "Sergey Gorin",
+    "email": "svgorin@gmail.com",
+    "phone": "+972534859433",
+    "phone_formatted": "+972 53-485-9433",
+    "location": "Tel Aviv-Yafo, Israel",
+    "linkedin": "https://www.linkedin.com/in/sergey-gorin-93033a/",
+    "github_or_portfolio": null,
+    "years_of_experience_display": "20+ years (30+ years total systems & enterprise engineering)"
+  },
+  "languages": [
+    {
+      "language": "English",
+      "proficiency": "Professional",
+      "verified": true
+    },
+    {
+      "language": "Russian",
+      "proficiency": "Native",
+      "verified": true
+    },
+    {
+      "language": "Hebrew",
+      "proficiency": "None",
+      "verified": true,
+      "strict_exclusion_note": "Candidate does NOT speak Hebrew. Never claim Hebrew proficiency. Reject/flag any JD requiring Hebrew."
+    }
+  ],
+  "education": [
+    {
+      "type": "Academic Degree",
+      "institution": "Moscow Power Engineering Institute (MPEI)",
+      "faculty": "Radio Engineering Faculty (РТФ МЭИ)",
+      "degree": "Master of Electrical Engineering (Automation & Telecommunications)",
+      "location": "Moscow, Russia",
+      "graduation_year": "1987",
+      "verified": true
+    },
+    {
+      "type": "Professional Course / Further Training",
+      "institution": "IBM",
+      "course": "Project Management (PMI Framework)",
+      "location": "Moscow, Russia",
+      "completion_year": "2002",
+      "verified": true
+    }
+  ],
+  "certifications_and_standards": [
+    {
+      "name": "Certified Scrum Master (CSM)",
+      "category": "Agile & Delivery Methodology",
+      "verified": true
+    },
+    {
+      "name": "PCI DSS v3.2 Level 1 Implementation & Auditing",
+      "category": "Financial Security & Regulatory Compliance",
+      "verified": true
+    }
+  ],
+  "constraints_and_preferences": {
+    "confirmed_hard_restrictions": {
+      "confirmed_by_user": true,
+      "confirmed_date": "2026-11-15",
+      "enforcement_policy": "HARD_GATE — Any job description violating any of these confirmed restrictions must be immediately rejected with an explicit restriction violation error before generating any CV or cover letter.",
+      "workplace_language": {
+        "requirement": "English-only workplace (US-based or international R&D centers)",
+        "hebrew_required_allowed": false
+      },
+      "location_and_commute": {
+        "allowed_modes": [
+          "Remote",
+          "Hybrid/On-site along Tel Aviv Light Rail Red Line (Shalma/Salame to Ramat Gan)"
+        ],
+        "non_red_line_onsite_allowed": false
+      },
+      "legal_non_compete": {
+        "former_employer": "Intercontinental Exchange (ICE) Israel Ltd",
+        "contract_termination_date": "2026-12-02",
+        "restriction_duration_months": 12,
+        "active_until_date": "2027-12-02",
+        "zero_overlap_enforced": true,
+        "prohibited_targets": [
+          "Direct ICE competitors in financial pricing, market data, and analytics",
+          "ICE IPA institutional clients, including major Israeli banks",
+          "ICE IPA subcontractors, including Vector Risk"
+        ]
+      }
+    },
+    "job_search_filters": {
+      "work_environment_language": "English-only (US-based or international R&D centers)",
+      "commute_and_location": [
+        "Remote",
+        "Hybrid/On-site along Tel Aviv Light Rail Red Line (Shalma/Salame to Ramat Gan)"
+      ],
+      "target_roles": [
+        "Senior Software Engineer (Hands-on Individual Contributor)",
+        "Staff / Principal Software Engineer",
+        "Systems / Solutions Architect (with hands-on coding)"
+      ],
+      "preferred_non_competing_sectors": [
+        "Payments, Cross-Border Payouts & B2B FinTech (Transaction Rails)",
+        "Credit Card Processing, Anti-Fraud Systems & Payment Gateways",
+        "Travel Tech, Aviation & Hospitality Platforms",
+        "Enterprise SaaS (.NET Core / Full-Stack)",
+        "System Programming - Windows, AI Agents, Low-level drivers & connectors"
+      ]
+    }
+  },
+  "verified_skills": {
+    "programming_languages": [
+      "C#",
+      "C++",
+      "Rust",
+      "Python",
+      "SQL",
+      "T-SQL",
+      "PL/SQL",
+      "TypeScript",
+      "JavaScript (ES6+)",
+      "Java",
+      "Kotlin",
+      "Go",
+      "x86 Assembler",
+      "Assembler/370"
+    ],
+    "frameworks_and_runtimes": [
+      ".NET Core",
+      ".NET 8",
+      ".NET",
+      ".NET Framework",
+      "ASP.NET Core",
+      "ASP.NET MVC",
+      "Entity Framework Core",
+      "Dapper",
+      "NHibernate",
+      "Spring.Net",
+      "Node.js",
+      "Express",
+      "NestJS",
+      "FastAPI",
+      "React",
+      "Redux Toolkit",
+      "Angular",
+      "Next.js",
+      "React Native",
+      "WebAssembly (WASM)"
+    ],
+    "apis_and_protocols": [
+      "RESTful APIs",
+      "gRPC",
+      "SignalR",
+      "WebSockets",
+      "GraphQL",
+      "OpenAPI / Swagger",
+      "ISO 8583 / ISO 20022 Financial Message Flows"
+    ],
+    "data_and_messaging": [
+      "Microsoft SQL Server",
+      "PostgreSQL",
+      "Oracle (PL/SQL)",
+      "MongoDB",
+      "Elasticsearch",
+      "Redis",
+      "Apache Kafka",
+      "RabbitMQ",
+      "AWS SQS/SNS",
+      "Azure Service Bus"
+    ],
+    "cloud_devops_and_containers": [
+      "AWS (ECS, EKS, Lambda, S3, RDS, IAM, CloudWatch, Bedrock)",
+      "Microsoft Azure (AKS, App Services, Azure SQL, Service Bus, Key Vault)",
+      "Docker",
+      "Kubernetes",
+      "Red Hat OpenShift",
+      "Terraform (IaC)",
+      "Helm",
+      "CI/CD (GitHub Actions, Azure DevOps, GitLab CI)",
+      "Git",
+      "Linux & Windows Server"
+    ],
+    "observability_and_operability": [
+      "OpenTelemetry",
+      "Prometheus",
+      "Grafana",
+      "Distributed Tracing (TraceId/SpanId)",
+      "Semantic Structured Logging",
+      "24/7 Incident Bridge & Rapid MTTR Triage",
+      "Circuit Breakers & Dead-Letter Queues (DLQ)"
+    ],
+    "security_and_compliance": [
+      "PCI DSS v3.2 Level 1",
+      "OAuth 2.0",
+      "OIDC",
+      "SAML 2.0",
+      "JWT",
+      "Mutual TLS (mTLS)",
+      "Tokenization",
+      "Role-Based Access Control (RBAC)",
+      "Zero-Trust Architecture",
+      "OWASP Secure Coding Standards"
+    ],
+    "architecture_and_domains": [
+      "Distributed Systems",
+      "High-Throughput Financial Data Pipelines",
+      "Clearing & Settlement Systems",
+      "Double-Entry Accounting Ledgers (Zero Ledger Drift)",
+      "Automated Bank Reconciliation & Payroll Rails",
+      "Payment Authorization, Gateways & Transaction Routing",
+      "Anti-Fraud & Behavioral Telemetry Systems",
+      "Low-Level Programming - Systems, Hardware & Device Drivers",
+      "Low-Allocation Memory Management (Span<T>, Memory<T>)",
+      "Clean Architecture",
+      "Domain-Driven Design (DDD)",
+      "CQRS",
+      "Event-Driven Architecture (EDA)",
+      "Transactional Outbox Pattern",
+      "Idempotency & Distributed Locks",
+      "Microservices",
+      "0-to-1 Greenfield Product Delivery",
+      "High-Level & Low-Level Design (HLD, LLD, ADRs, ARB)"
+    ],
+    "ai_and_agentic_engineering": [
+      "Model Context Protocol (MCP) Server Development",
+      "AI-Agent Development & Autonomous Workflows",
+      "Structured LLM API Orchestration",
+      "RAG Pipelines over Relational Data",
+      "AI-Assisted Engineering (Claude Code, Cursor, GitHub Copilot, Google Antigravity CLI)"
+    ],
+    "explicitly_absent_skills_do_not_claim": [
+      "Hebrew",
+      "Production Quantitative Finance Modeling (FRTB-SA, SA-CCR, XVA, HVaR)"
+    ]
+  },
+  "experience_bricks": [
+    {
+      "id": "exp_ice",
+      "company": "Intercontinental Exchange (ICE) Israel",
+      "company_url": "https://www.ice.com",
+      "title": "Senior Full-Stack Developer & Distributed Systems Architect",
+      "location": "Tel Aviv-Yafo, Israel",
+      "start_date": "2023-06",
+      "end_date": "2026-12",
+      "domain": "Financial Data, Pricing/Analytics Infrastructure & Portfolio Management",
+      "tech_stack": [
+        "C#",
+        ".NET Core",
+        "ASP.NET Core",
+        "SQL",
+        "SQL Server",
+        "PostgreSQL",
+        "Redis",
+        "RabbitMQ",
+        "Kafka",
+        "gRPC",
+        "TypeScript",
+        "React",
+        "WebAssembly (WASM)",
+        "Rust",
+        "Docker",
+        "Kubernetes",
+        "AWS",
+        "OpenTelemetry"
+      ],
+      "xyz_bullets": [
+        {
+          "id": "ice_b1",
+          "text": "Optimized portfolio reports, slashing query and report generation latency from tens of seconds to sub-second execution under peak institutional loads",
+          "tags": [
+            "backend",
+            "fintech",
+            "performance",
+            "sql-optimization"
+          ]
+        },
+        {
+          "id": "ice_b2",
+          "text": "Introduced new high-throughput client/backend architecture utilizing Rust/WebAssembly and React able to process and render millions of trades smoothly on the frontend without memory bloat",
+          "tags": [
+            "backend",
+            "frontend",
+            "fintech",
+            "data-pipelines",
+            "webassembly",
+            "rust"
+          ]
+        },
+        {
+          "id": "ice_b3",
+          "text": "Developed AI Agent with integrated Model Context Protocol (MCP) functions to automate complex multi-step user flows and schema evaluations",
+          "tags": [
+            "ai-agent",
+            "mcp-interface"
+          ]
+        },
+        {
+          "id": "ice_b4",
+          "text": "Re-engineered critical calculation execution loops using low-allocation C# memory patterns (Span<T>) and asynchronous message streaming (RabbitMQ/Kafka) to achieve deterministic sub-second response times",
+          "tags": [
+            "backend",
+            "dotnet",
+            "low-latency",
+            "concurrency"
+          ]
+        },
+        {
+          "id": "ice_b5",
+          "text": "Spearheaded end-to-end distributed observability with OpenTelemetry tracing, correlation IDs, and semantic structured logging across containerized services to accelerate production root-cause isolation",
+          "tags": [
+            "observability",
+            "opentelemetry",
+            "devops",
+            "reliability"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exp_aspire",
+      "company": "Aspire Benefits Management",
+      "company_url": "[USER_TO_FILL: https://...]",
+      "title": "Principal Technical Consultant & Lead Full-Stack Architect",
+      "location": "Australia (Sydney / Melbourne) / Remote",
+      "start_date": "2012-06",
+      "end_date": "Present",
+      "relationship_context": "Long-term consulting & architecture engagement; primary full-stack/SaaS anchor with live executive reference",
+      "domain": "Corporate Benefits, Payroll Deduction, Bank Reconciliation & Statutory Financial SaaS Platform",
+      "live_reference": {
+        "available": true,
+        "role": "Founder & CEO",
+        "location": "Australia",
+        "contact_method": "Live phone call reference available upon request",
+        "name": "[USER_TO_FILL: Founder & CEO Name]",
+        "phone_or_email": "[USER_TO_FILL: Phone / Email — keep private until reference stage]"
+      },
+      "tech_stack": [
+        "C#",
+        ".NET Core",
+        ".NET 8",
+        ".NET Framework",
+        "ASP.NET Core",
+        "Angular",
+        "React",
+        "TypeScript",
+        "JavaScript (ES6+)",
+        "SQL Server",
+        "PostgreSQL",
+        "Redis",
+        "AWS",
+        "Azure",
+        "Docker",
+        "Kubernetes",
+        "RESTful APIs",
+        "OAuth 2.0",
+        "SAML 2.0",
+        "OpenTelemetry",
+        "Prometheus",
+        "Grafana",
+        "MCP Server"
+      ],
+      "xyz_bullets": [
+        {
+          "id": "aspire_b1",
+          "text": "Conceptualized and engineered a cloud-native corporate benefits administration platform and self-service Customer Portal from 0 to 1 using .NET Core, Angular, React, and SQL Server, converting paper-heavy administrative workflows into automated digital processes",
+          "tags": [
+            "0-to-1",
+            "full-stack",
+            "saas",
+            "dotnet",
+            "angular",
+            "react"
+          ]
+        },
+        {
+          "id": "aspire_b2",
+          "text": "Architected multi-tenant financial disbursement and payroll deduction engines satisfying statutory Australian pension and superannuation compliance mandates",
+          "tags": [
+            "fintech",
+            "payments",
+            "payroll",
+            "compliance",
+            "architecture"
+          ]
+        },
+        {
+          "id": "aspire_b3",
+          "text": "Designed asynchronous, self-auditing reconciliation pipelines matching external banking feeds against internal transaction ledgers in real time, automatically intercepting gateway discrepancies before balance impact",
+          "tags": [
+            "reconciliation",
+            "payments",
+            "data-pipelines",
+            "zero-drift"
+          ]
+        },
+        {
+          "id": "aspire_b4",
+          "text": "Directed phased architectural modernization from legacy .NET Framework to modern .NET Core / .NET 8 with zero downtime while preserving backward compatibility and reducing infrastructure operational costs",
+          "tags": [
+            "modernization",
+            "dotnet",
+            "cloud",
+            "architecture",
+            "tco"
+          ]
+        },
+        {
+          "id": "aspire_b5",
+          "text": "Implemented custom Model Context Protocol (MCP) server integrations, RAG pipelines, and enterprise SSO (OAuth 2.0, SAML 2.0) over relational financial data stores",
+          "tags": [
+            "ai-agent",
+            "mcp-interface",
+            "security"
+          ]
+        },
+        {
+          "id": "aspire_b6",
+          "text": "Established automated CI/CD pipelines, containerized deployments, and Prometheus/Grafana observability dashboards, sustaining 99.95% platform availability under high transaction concurrency",
+          "tags": [
+            "devops",
+            "observability",
+            "reliability",
+            "ci-cd"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exp_t1",
+      "company": "T1 Consulting",
+      "company_url": "https://www.linkedin.com/company/t1consulting/home/",
+      "title": "Solution Architect and Senior Software Developer",
+      "location": "Moscow, Russia",
+      "start_date": "2017-08",
+      "end_date": "2023-06",
+      "domain": "Enterprise System Integration & Behavioral Telemetry ('T1-Watchman')",
+      "tech_stack": [
+        ".NET",
+        ".NET Core",
+        "C#",
+        "TypeScript",
+        "Angular",
+        "React",
+        "C++",
+        "Apache Kafka",
+        "Elasticsearch",
+        "PostgreSQL",
+        "SQL Server",
+        "MongoDB",
+        "Docker",
+        "Kubernetes",
+        "OpenTelemetry",
+        "Prometheus"
+      ],
+      "xyz_bullets": [
+        {
+          "id": "t1_b1",
+          "text": "Engineered low-overhead Business Monitoring Agents for Chrome, Siebel, and Windows for the company's flagship product \"T1-Watchman\", deployed across thousands of enterprise workstations",
+          "tags": [
+            "system-programming",
+            "telemetry",
+            "windows",
+            "watchman"
+          ]
+        },
+        {
+          "id": "t1_b2",
+          "text": "Architected high-throughput event ingestion and indexing pipelines using Apache Kafka, Elasticsearch, and MongoDB/PostgreSQL, processing millions of daily behavioral and security audit events with sub-second query retrieval",
+          "tags": [
+            "kafka",
+            "elasticsearch",
+            "distributed-systems",
+            "telemetry"
+          ]
+        },
+        {
+          "id": "t1_b3",
+          "text": "Led full-stack development of real-time administrative consoles and operator dashboards in Angular and React, streamlining multi-step enterprise CRM workflows",
+          "tags": [
+            "frontend",
+            "angular",
+            "react",
+            "full-stack"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exp_vtb",
+      "company": "Bank VTB",
+      "company_url": "https://vtb.com",
+      "title": "Solution Architect and Senior Full-Stack Developer",
+      "location": "Moscow, Russia",
+      "start_date": "2021-04",
+      "end_date": "2023-06",
+      "relationship_context": "Dedicated client engagement delivered via T1 Consulting",
+      "domain": "Enterprise Banking Security, Identity & Endpoint Fraud Prevention",
+      "tech_stack": [
+        "TypeScript",
+        "C#",
+        "C++",
+        "Java",
+        "Kotlin",
+        "Apache Kafka",
+        "Red Hat OpenShift",
+        "mTLS",
+        "OpenTelemetry",
+        "Grafana"
+      ],
+      "xyz_bullets": [
+        {
+          "id": "vtb_b1",
+          "text": "Engineered high-availability back-end services and real-time fraud-detection rules for Bank call-centre Security Check running on OpenShift and Apache Kafka",
+          "tags": [
+            "backend",
+            "banking",
+            "security",
+            "anti-fraud",
+            "kafka"
+          ]
+        },
+        {
+          "id": "vtb_b2",
+          "text": "Developed native Windows Credential Provider in C++ with integrated Face Recognition for zero-trust banking workstation authentication",
+          "tags": [
+            "system-programming",
+            "windows",
+            "security",
+            "cpp"
+          ]
+        },
+        {
+          "id": "vtb_b3",
+          "text": "Served as core technical escalation authority during production incident bridges, leveraging distributed tracing and correlated microservice logs to isolate network and database lock anomalies and reduce MTTR",
+          "tags": [
+            "operability",
+            "incident-triage",
+            "mttr",
+            "leadership"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exp_tch",
+      "company": "TCH / АО ТКП (Integrav / Transport Clearing House)",
+      "company_url": "https://tch.ru/en-us/Pages/Home.aspx",
+      "title": "Chief Systems Architect, General Director & Full-Stack Developer",
+      "location": "Moscow, Russia",
+      "start_date": "2008-07",
+      "end_date": "2021-09",
+      "domain": "National Airlines Clearing, Settlement, Payments & Credit Card Processing",
+      "tech_stack": [
+        "C#",
+        ".NET Core",
+        ".NET Framework",
+        "TypeScript",
+        "React Native",
+        "Angular",
+        "SQL",
+        "PostgreSQL",
+        "Oracle (PL/SQL)",
+        "SQL Server",
+        "Docker",
+        "RESTful APIs",
+        "PCI DSS v3.2",
+        "Tokenization",
+        "OAuth 2.0",
+        "mTLS"
+      ],
+      "xyz_bullets": [
+        {
+          "id": "tch_b1",
+          "text": "Architected and built the National Airlines Settlements system and core production codebase from 0 to 1, interconnecting ~800 institutional participants (airlines, banks, travel agencies) with 99.99% availability and zero ledger drift across billions in annual volume",
+          "tags": [
+            "clearing",
+            "settlement",
+            "architecture",
+            "0-to-1",
+            "payments",
+            "scale"
+          ]
+        },
+        {
+          "id": "tch_b2",
+          "text": "Built and published the official TCH Mobile application from zero to Apple App Store and Google Play, implementing offline-tolerant sync, secure API connectivity, and biometrics",
+          "tags": [
+            "mobile-application",
+            "0-to-1",
+            "react-native"
+          ]
+        },
+        {
+          "id": "tch_b3",
+          "text": "Developed Credit Card Processor Gateway with split-fee disbursements, multi-currency clearing, chargeback state machines, and automated anti-fraud verification",
+          "tags": [
+            "payments",
+            "payment-processor",
+            "credit-cards",
+            "anti-fraud"
+          ]
+        },
+        {
+          "id": "tch_b4",
+          "text": "Led TCH through official PCI DSS v3.2 Level 1 certification from 0 to completion, implementing cardholder data isolation, cryptographic tokenization, and audit trails",
+          "tags": [
+            "security",
+            "compliance",
+            "pci-dss"
+          ]
+        },
+        {
+          "id": "tch_b5",
+          "text": "Scaled and led the software engineering and architecture organization (70+ engineers) while remaining hands-on in core settlement algorithms and architecture review boards",
+          "tags": [
+            "leadership",
+            "team-scaling",
+            "governance"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "exp_cst",
+      "company": "Computer Systems and Technologies (CST) / Early Systems Engineering",
+      "company_url": "[USER_TO_FILL: URL or N/A]",
+      "title": "Systems Programmer & Low-Level Software Engineer",
+      "location": "Moscow, Russia",
+      "start_date": "[USER_TO_FILL: YYYY-MM]",
+      "end_date": "[USER_TO_FILL: YYYY-MM]",
+      "domain": "PC-to-Mainframe Hardware Adapters, Low-Level Drivers & Terminal Multiplexing",
+      "tech_stack": [
+        "x86 Assembler",
+        "Assembler/370",
+        "C++",
+        "C"
+      ],
+      "xyz_bullets": [
+        {
+          "id": "cst_b1",
+          "text": "Engineered low-level x86 and ASM/370 device drivers, hardware communication adapters, and multi-terminal logical screen management systems connecting PCs to IBM mainframes",
+          "tags": [
+            "system-programming",
+            "low-level",
+            "drivers",
+            "assembler"
+          ]
+        }
+      ]
+    }
+  ],
+  "narrative_bricks": {
+    "executive_summaries": {
+      "full_stack_ic": "Hands-on Senior Full-Stack Developer & Systems Architect with 20+ years of experience designing and delivering mission-critical financial platforms, high-throughput distributed backends, and responsive web applications (.NET Core/C#, React, Angular, TypeScript, SQL Server, PostgreSQL). Proven track record taking greenfield systems from 0 to 1 while enforcing an Operability-First architecture centered on sub-second latency, distributed tracing, zero ledger drift, and clean, maintainable code.",
+      "solutions_architect_enterprise": "Business-outcome-driven Principal Solutions Architect operating at the intersection of high-scale software engineering, commercial alignment, and 24/7 production operations. Combines executive leadership—directing national-scale settlement networks (~800 institutional participants) and enterprise financial platforms—with deep hands-on expertise in cloud modernization, total cost of ownership (TCO) governance, and regulatory compliance (PCI DSS v3.2). Champions a 'Production-First' architectural philosophy delivering deterministic performance and zero transactional drift.",
+      "solutions_architect_scaleup": "Solutions Architect and Engineering Leader known for aligning complex distributed architectures directly with commercial objectives and operational excellence. Proven track record directing multi-party clearing ecosystems and mission-critical financial platforms, serving as the trusted technical bridge between executive stakeholders, external clients, and engineering squads. Adept at taking ambiguous, high-level business ideas and engineering them from scratch into resilient, production-ready systems.",
+      "payments_and_fintech_rails": "Senior Core Platform Engineer and Distributed Systems Architect specializing in mission-critical payment rails, double-entry financial ledgers, automated bank reconciliation, and high-volume transactional SaaS backends. Deep mastery of asynchronous event-driven processing (Kafka, RabbitMQ), relational query optimization (PostgreSQL, SQL Server), and PCI DSS Level 1 security controls.",
+      "operability_first_philosophy": "Champions an Operability-First Architecture rooted in 24/7 mission-critical production environments—evaluating distributed systems not only by throughput or clean abstractions, but by mean time to resolution (MTTR) under incident pressure through end-to-end distributed causality (TraceId/SpanId), semantic structured logging, and deterministic failure isolation."
+    },
+    "strategic_competency_pillars": {
+      "commercial_and_client_alignment": [
+        "Translating Complex / Ambiguous Business Goals into Architecture",
+        "Voice-of-Customer (VoC) Discovery",
+        "SLA/SLO Definition & Enforcement",
+        "Total Cost of Ownership (TCO) Governance",
+        "Multi-Party Stakeholder Management (~800 Institutional Endpoints)"
+      ],
+      "greenfield_and_ambiguity_resolution": [
+        "0-to-1 Architecture & System Delivery",
+        "Clarifying Fragmented / Unstructured Stakeholder Visions",
+        "Domain-Driven Requirements Deconstruction",
+        "Rapid Proof-of-Concept (PoC) to Production Hardening"
+      ],
+      "engineering_to_operations_bridge": [
+        "Designing for Operability & Low MTTR",
+        "Observability & Telemetry Engineering (OpenTelemetry, Prometheus, Grafana)",
+        "Zero-Downtime Deployment & Legacy Modernization Strategies",
+        "Incident Root-Cause Elimination (Post-Mortem Governance)"
+      ],
+      "regulatory_assurance_and_risk_deescalation": [
+        "Audit-Ready Architectural Frameworks",
+        "PCI DSS v3.2 Level 1 Compliance Governance",
+        "Statutory Financial Standard Synthesis",
+        "Zero-Drift Financial Ledger & Reconciliation Integrity"
+      ]
+    },
+    "ambiguity_to_production_narrative": "A core differentiator throughout my career has been operating in low-structure environments—taking raw, fragmented, or poorly articulated business ideas from non-technical stakeholders and converting them into production-hardened, commercially viable systems. Rather than waiting for immaculate technical specifications, I systematically elicit real domain boundaries, design clean architectural models from scratch, and build the operational safeguards needed for sustainable 24/7 execution.",
+    "architectural_philosophy_callout": "Architecture does not stop at deployment. A truly robust system is judged by three factors: does it accelerate the customer's business, can operations maintain it with deterministic calm, and does it deliver maximum transaction integrity at sustainable infrastructure cost?"
+  },
+  "outreach_and_positioning": {
+    "pitch_rules": [
+      "Never copy job description sentences verbatim.",
+      "Lead with concrete production proof (e.g., TCH 800 endpoints / 99.99% uptime / PCI DSS, ICE sub-second pipelines / Rust+WASM, Aspire 0-to-1 SaaS + live Australian CEO phone reference).",
+      "Explicitly frame hands-on individual contributor coding capability alongside architectural depth."
+    ],
+    "reusable_outreach_angles": {
+      "payments_and_transaction_rails": "Building systems that authorize, settle, and reconcile real money under strict regulatory constraints has been the core of my career. As Chief Architect at TCH, I engineered a national settlement platform from scratch connecting ~800 financial and aviation endpoints with 99.99% availability, zero ledger drift, and full PCI DSS v3.2 certification. At Aspire Benefits Management, I architected automated real-time bank feed reconciliation and statutory disbursement rails (with the Australian Founder & CEO available for a live phone reference).",
+      "dotnet_and_fullstack_product": "My background centers on hands-on C# / .NET Core architecture, modern React/Angular/TypeScript frontends, and high-throughput SQL Server/PostgreSQL systems. Most recently at Intercontinental Exchange (ICE), I engineered sub-second portfolio analytics pipelines and Rust/WebAssembly frontend architectures processing millions of trades, while integrating custom MCP server workflows into production engineering.",
+      "recruiter_availability_note": "Based in Tel Aviv-Yafo (Jaffa), seeking remote or Tel Aviv Red Line hybrid roles at English-speaking international/US R&D teams (professional English, native Russian, no Hebrew), targeting hands-on Senior/Staff Software Engineer or Solutions Architect roles."
+    }
+  },
+  "cover_letter_rules": {
+    "max_paragraphs": 4,
+    "tone": "Direct, senior engineering peer, human-written, zero AI fluff",
+    "forbidden_patterns": [
+      "Copying job description sentences verbatim",
+      "Generic openings (e.g., 'I am thrilled to apply', 'With my proven track record')",
+      "Any skill, metric, or project not explicitly listed in verified_skills or experience_bricks"
+    ],
+    "required_elements": [
+      "Direct alignment between candidate's verified domain/stack and the company's core engineering problem",
+      "Clarification of hands-on IC engineering contribution",
+      "Honest, concise answers to any application screening questions",
+      "Optional mention of live phone reference from Australian Founder & CEO (Aspire Benefits Management) when targeting full-stack/SaaS/fintech roles"
+    ]
+  },
+  "validation_protocol": {
+    "step_0_versioning_discipline": "Always load the latest incremental version of sergey_gorin_profile-vN.json (currently v6) as the Single Source of Truth for BOTH profile amendments (incrementing -vN on every update) AND CV/cover letter tailoring.",
+    "step_1_constraint_hard_gate": "Check JD against constraints_and_preferences.confirmed_hard_restrictions BEFORE skill matching: (a) English-only workplace (HALT if Hebrew required), (b) Remote or Tel Aviv Light Rail Red Line (Shalma/Salame to Ramat Gan) commute, and (c) Zero overlap with ICE competitors, ICE IPA clients (including major Israeli banks), or ICE IPA subcontractors (including Vector Risk) prior to 2027-12-02. If ANY restriction is violated, HALT immediately and output: 'ERROR: Confirmed restriction violated — {restriction_detail}.'",
+    "step_2_jd_gap_check": "Compare every required tool, language, framework, certification, and domain requirement in the JD against verified_skills, certifications_and_standards, languages, education, and experience_bricks. If ANY required item is missing, HALT immediately and output: 'ERROR: Required {tool|language|experience|credential} \"{item}\" is required by the JD but missing in the stored profile.'",
+    "step_3_artifact_audit": "Confirm email == 'svgorin@gmail.com', linkedin == 'https://www.linkedin.com/in/sergey-gorin-93033a/', zero Hebrew claims, and zero unverified bullets."
+  }
+}

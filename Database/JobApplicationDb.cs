@@ -1,10 +1,69 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace JobHuntingAgent.Database
 {
+    public static class PdfCompression
+    {
+        public static byte[] Compress(byte[] rawBytes)
+        {
+            if (rawBytes == null || rawBytes.Length == 0)
+                return Array.Empty<byte>();
+
+            // Avoid double-compressing if already GZip
+            if (IsGZip(rawBytes))
+                return rawBytes;
+
+            using var output = new MemoryStream();
+            using (var gzip = new GZipStream(output, CompressionLevel.Optimal, leaveOpen: true))
+            {
+                gzip.Write(rawBytes, 0, rawBytes.Length);
+            }
+            return output.ToArray();
+        }
+
+        public static byte[] Decompress(byte[] storedBytes)
+        {
+            if (storedBytes == null || storedBytes.Length == 0)
+                return Array.Empty<byte>();
+
+            if (!IsGZip(storedBytes))
+                return storedBytes;
+
+            using var input = new MemoryStream(storedBytes);
+            using var gzip = new GZipStream(input, CompressionMode.Decompress);
+            using var output = new MemoryStream();
+            gzip.CopyTo(output);
+            return output.ToArray();
+        }
+
+        public static byte[] CompressText(string text)
+        {
+            if (string.IsNullOrEmpty(text))
+                return Array.Empty<byte>();
+
+            return Compress(Encoding.UTF8.GetBytes(text));
+        }
+
+        public static string DecompressText(byte[] storedBytes)
+        {
+            if (storedBytes == null || storedBytes.Length == 0)
+                return string.Empty;
+
+            byte[] raw = Decompress(storedBytes);
+            return Encoding.UTF8.GetString(raw);
+        }
+
+        public static bool IsGZip(byte[] data)
+        {
+            return data.Length >= 2 && data[0] == 0x1F && data[1] == 0x8B;
+        }
+    }
+
     public class JobApplicationDb
     {
         private readonly string _connectionString;
@@ -31,11 +90,16 @@ namespace JobHuntingAgent.Database
                     DateGenerated TEXT NOT NULL,
                     CvFileName TEXT NOT NULL,
                     CvPath TEXT NOT NULL,
+                    Cv BLOB,
                     CoverLetterFileName TEXT NOT NULL,
                     CoverLetterPath TEXT NOT NULL,
+                    CoverLetter BLOB,
                     FolderDirectory TEXT NOT NULL,
                     Status TEXT NOT NULL DEFAULT 'Applied',
                     SubmissionDateTime TEXT,
+                    JobDescription BLOB,
+                    JobDescriptionPath TEXT,
+                    SourceUrl TEXT,
                     RawJobDescription TEXT,
                     CreatedAt TEXT NOT NULL
                 );
@@ -54,6 +118,162 @@ namespace JobHuntingAgent.Database
 
             using var cmd = new SqliteCommand(createTablesSql, connection);
             cmd.ExecuteNonQuery();
+
+            EnsureColumnsAndBackfill(connection);
+        }
+
+        private static void EnsureColumnsAndBackfill(SqliteConnection connection)
+        {
+            var existingCols = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            using (var pragma = new SqliteCommand("PRAGMA table_info(JobApplications);", connection))
+            using (var reader = pragma.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    existingCols.Add(reader.GetString(1));
+                }
+            }
+
+            if (!existingCols.Contains("JobDescription"))
+            {
+                using var alter = new SqliteCommand("ALTER TABLE JobApplications ADD COLUMN JobDescription BLOB;", connection);
+                alter.ExecuteNonQuery();
+            }
+
+            if (!existingCols.Contains("JobDescriptionPath"))
+            {
+                using var alter = new SqliteCommand("ALTER TABLE JobApplications ADD COLUMN JobDescriptionPath TEXT;", connection);
+                alter.ExecuteNonQuery();
+            }
+
+            if (!existingCols.Contains("SourceUrl"))
+            {
+                using var alter = new SqliteCommand("ALTER TABLE JobApplications ADD COLUMN SourceUrl TEXT;", connection);
+                alter.ExecuteNonQuery();
+            }
+
+            if (!existingCols.Contains("Cv"))
+            {
+                using var alter = new SqliteCommand("ALTER TABLE JobApplications ADD COLUMN Cv BLOB;", connection);
+                alter.ExecuteNonQuery();
+            }
+
+            if (!existingCols.Contains("CoverLetter"))
+            {
+                using var alter = new SqliteCommand("ALTER TABLE JobApplications ADD COLUMN CoverLetter BLOB;", connection);
+                alter.ExecuteNonQuery();
+            }
+
+            // Backfill compressed binary Cv / CoverLetter PDFs for legacy rows where files exist on disk
+            var pdfRowsToBackfill = new List<(int Id, string CvPath, string CoverLetterPath, bool HasCv, bool HasCl)>();
+            using (var selectPdf = new SqliteCommand(
+                "SELECT Id, CvPath, CoverLetterPath, Cv IS NOT NULL, CoverLetter IS NOT NULL FROM JobApplications WHERE Cv IS NULL OR CoverLetter IS NULL;",
+                connection))
+            using (var reader = selectPdf.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    pdfRowsToBackfill.Add((
+                        reader.GetInt32(0),
+                        reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                        reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
+                        !reader.IsDBNull(3) && reader.GetInt32(3) != 0,
+                        !reader.IsDBNull(4) && reader.GetInt32(4) != 0
+                    ));
+                }
+            }
+
+            foreach (var row in pdfRowsToBackfill)
+            {
+                byte[]? compressedCv = null;
+                byte[]? compressedCl = null;
+
+                if (!row.HasCv && !string.IsNullOrWhiteSpace(row.CvPath) && File.Exists(row.CvPath))
+                {
+                    try { compressedCv = PdfCompression.Compress(File.ReadAllBytes(row.CvPath)); } catch { }
+                }
+
+                if (!row.HasCl && !string.IsNullOrWhiteSpace(row.CoverLetterPath) && File.Exists(row.CoverLetterPath))
+                {
+                    try { compressedCl = PdfCompression.Compress(File.ReadAllBytes(row.CoverLetterPath)); } catch { }
+                }
+
+                if (compressedCv != null || compressedCl != null)
+                {
+                    using var update = new SqliteCommand(
+                        "UPDATE JobApplications SET Cv = COALESCE(@Cv, Cv), CoverLetter = COALESCE(@CoverLetter, CoverLetter) WHERE Id = @Id;",
+                        connection);
+                    update.Parameters.Add("@Cv", SqliteType.Blob).Value = (object?)compressedCv ?? DBNull.Value;
+                    update.Parameters.Add("@CoverLetter", SqliteType.Blob).Value = (object?)compressedCl ?? DBNull.Value;
+                    update.Parameters.AddWithValue("@Id", row.Id);
+                    update.ExecuteNonQuery();
+                }
+            }
+
+            // Backfill and GZip-compress JobDescription BLOB for legacy rows (missing or stored as uncompressed TEXT)
+            var rowsToBackfill = new List<(int Id, string FolderDir, string? ExistingJdText, string? RawJd, string? JdPath)>();
+            using (var select = new SqliteCommand(
+                "SELECT Id, FolderDirectory, CASE WHEN typeof(JobDescription) = 'text' THEN JobDescription ELSE NULL END, RawJobDescription, JobDescriptionPath FROM JobApplications WHERE JobDescription IS NULL OR typeof(JobDescription) != 'blob';",
+                connection))
+            using (var reader = select.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    rowsToBackfill.Add((
+                        reader.GetInt32(0),
+                        reader.IsDBNull(1) ? string.Empty : reader.GetString(1),
+                        reader.IsDBNull(2) ? null : reader.GetString(2),
+                        reader.IsDBNull(3) ? null : reader.GetString(3),
+                        reader.IsDBNull(4) ? null : reader.GetString(4)
+                    ));
+                }
+            }
+
+            foreach (var row in rowsToBackfill)
+            {
+                string? jdPath = row.JdPath;
+                string? fullJd = row.ExistingJdText;
+
+                if (string.IsNullOrWhiteSpace(fullJd) && !string.IsNullOrWhiteSpace(row.FolderDir))
+                {
+                    string candidatePath = Path.Combine(row.FolderDir, "JobDescription.txt");
+                    if (File.Exists(candidatePath))
+                    {
+                        jdPath = candidatePath;
+                        try
+                        {
+                            fullJd = File.ReadAllText(candidatePath);
+                        }
+                        catch { }
+                    }
+                }
+
+                if (string.IsNullOrWhiteSpace(fullJd))
+                {
+                    fullJd = row.RawJd;
+                }
+
+                if (!string.IsNullOrWhiteSpace(fullJd))
+                {
+                    byte[] compressedJd = PdfCompression.CompressText(fullJd);
+                    using var update = new SqliteCommand(
+                        "UPDATE JobApplications SET JobDescription = @Jd, JobDescriptionPath = COALESCE(@JdPath, JobDescriptionPath), RawJobDescription = NULL WHERE Id = @Id;",
+                        connection);
+                    update.Parameters.Add("@Jd", SqliteType.Blob).Value = compressedJd;
+                    update.Parameters.AddWithValue("@JdPath", (object?)jdPath ?? DBNull.Value);
+                    update.Parameters.AddWithValue("@Id", row.Id);
+                    update.ExecuteNonQuery();
+                }
+                else if (!string.IsNullOrWhiteSpace(jdPath))
+                {
+                    using var update = new SqliteCommand(
+                        "UPDATE JobApplications SET JobDescriptionPath = @JdPath WHERE Id = @Id;",
+                        connection);
+                    update.Parameters.AddWithValue("@JdPath", jdPath);
+                    update.Parameters.AddWithValue("@Id", row.Id);
+                    update.ExecuteNonQuery();
+                }
+            }
         }
 
         public (bool IsDuplicate, JobApplicationRecord? ExistingRecord) CheckDuplicate(string jobHash, string company, string position)
@@ -65,7 +285,9 @@ namespace JobHuntingAgent.Database
             string query = @"
                 SELECT Id, JobHash, Company, Position, Location, Recruiter, DateGenerated,
                        CvFileName, CvPath, CoverLetterFileName, CoverLetterPath, FolderDirectory,
-                       Status, SubmissionDateTime, RawJobDescription, CreatedAt
+                       Status, SubmissionDateTime, JobDescriptionPath, SourceUrl,
+                       RawJobDescription, CreatedAt,
+                       COALESCE(LENGTH(Cv), 0), COALESCE(LENGTH(CoverLetter), 0), COALESCE(LENGTH(JobDescription), 0)
                 FROM JobApplications
                 WHERE JobHash = @JobHash OR (LOWER(Company) = LOWER(@Company) AND LOWER(Position) = LOWER(@Position))
                 LIMIT 1";
@@ -78,7 +300,7 @@ namespace JobHuntingAgent.Database
             using var reader = cmd.ExecuteReader();
             if (reader.Read())
             {
-                var record = ReadRecord(reader);
+                var record = ReadRecord(reader, includeBlobs: false);
                 return (true, record);
             }
 
@@ -90,15 +312,37 @@ namespace JobHuntingAgent.Database
             using var connection = new SqliteConnection(_connectionString);
             connection.Open();
 
+            // Always compress CV, Cover Letter, and Job Description before storing as binary BLOBs
+            byte[]? compressedCv = record.Cv != null && record.Cv.Length > 0
+                ? PdfCompression.Compress(record.Cv)
+                : null;
+            byte[]? compressedCl = record.CoverLetter != null && record.CoverLetter.Length > 0
+                ? PdfCompression.Compress(record.CoverLetter)
+                : null;
+            string? jdSourceText = !string.IsNullOrWhiteSpace(record.JobDescription)
+                ? record.JobDescription
+                : record.RawJobDescription;
+            byte[]? compressedJd = !string.IsNullOrWhiteSpace(jdSourceText)
+                ? PdfCompression.CompressText(jdSourceText)
+                : null;
+
+            record.Cv = compressedCv;
+            record.CvCompressedBytes = compressedCv?.Length ?? 0;
+            record.CoverLetter = compressedCl;
+            record.CoverLetterCompressedBytes = compressedCl?.Length ?? 0;
+            record.JobDescriptionCompressedBytes = compressedJd?.Length ?? 0;
+
             string insertSql = @"
                 INSERT INTO JobApplications (
                     JobHash, Company, Position, Location, Recruiter, DateGenerated,
-                    CvFileName, CvPath, CoverLetterFileName, CoverLetterPath, FolderDirectory,
-                    Status, SubmissionDateTime, RawJobDescription, CreatedAt
+                    CvFileName, CvPath, Cv, CoverLetterFileName, CoverLetterPath, CoverLetter,
+                    FolderDirectory, Status, SubmissionDateTime, JobDescription, JobDescriptionPath,
+                    SourceUrl, RawJobDescription, CreatedAt
                 ) VALUES (
                     @JobHash, @Company, @Position, @Location, @Recruiter, @DateGenerated,
-                    @CvFileName, @CvPath, @CoverLetterFileName, @CoverLetterPath, @FolderDirectory,
-                    @Status, @SubmissionDateTime, @RawJobDescription, @CreatedAt
+                    @CvFileName, @CvPath, @Cv, @CoverLetterFileName, @CoverLetterPath, @CoverLetter,
+                    @FolderDirectory, @Status, @SubmissionDateTime, @JobDescription, @JobDescriptionPath,
+                    @SourceUrl, @RawJobDescription, @CreatedAt
                 );
                 SELECT last_insert_rowid();";
 
@@ -111,12 +355,17 @@ namespace JobHuntingAgent.Database
             cmd.Parameters.AddWithValue("@DateGenerated", record.DateGenerated);
             cmd.Parameters.AddWithValue("@CvFileName", record.CvFileName);
             cmd.Parameters.AddWithValue("@CvPath", record.CvPath);
+            cmd.Parameters.Add("@Cv", SqliteType.Blob).Value = (object?)compressedCv ?? DBNull.Value;
             cmd.Parameters.AddWithValue("@CoverLetterFileName", record.CoverLetterFileName);
             cmd.Parameters.AddWithValue("@CoverLetterPath", record.CoverLetterPath);
+            cmd.Parameters.Add("@CoverLetter", SqliteType.Blob).Value = (object?)compressedCl ?? DBNull.Value;
             cmd.Parameters.AddWithValue("@FolderDirectory", record.FolderDirectory);
             cmd.Parameters.AddWithValue("@Status", record.Status);
             cmd.Parameters.AddWithValue("@SubmissionDateTime", (object?)record.SubmissionDateTime ?? DBNull.Value);
-            cmd.Parameters.AddWithValue("@RawJobDescription", (object?)record.RawJobDescription ?? DBNull.Value);
+            cmd.Parameters.Add("@JobDescription", SqliteType.Blob).Value = (object?)compressedJd ?? DBNull.Value;
+            cmd.Parameters.AddWithValue("@JobDescriptionPath", (object?)record.JobDescriptionPath ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@SourceUrl", (object?)record.SourceUrl ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@RawJobDescription", DBNull.Value);
             cmd.Parameters.AddWithValue("@CreatedAt", record.CreatedAt);
 
             record.Id = Convert.ToInt32(cmd.ExecuteScalar());
@@ -129,10 +378,13 @@ namespace JobHuntingAgent.Database
             using var connection = new SqliteConnection(_connectionString);
             connection.Open();
 
+            // Select LENGTH(Cv), LENGTH(CoverLetter), LENGTH(JobDescription) for lightweight listing
             string query = @"
                 SELECT Id, JobHash, Company, Position, Location, Recruiter, DateGenerated,
                        CvFileName, CvPath, CoverLetterFileName, CoverLetterPath, FolderDirectory,
-                       Status, SubmissionDateTime, RawJobDescription, CreatedAt
+                       Status, SubmissionDateTime, JobDescriptionPath, SourceUrl,
+                       RawJobDescription, CreatedAt,
+                       COALESCE(LENGTH(Cv), 0), COALESCE(LENGTH(CoverLetter), 0), COALESCE(LENGTH(JobDescription), 0)
                 FROM JobApplications
                 ORDER BY Id DESC";
 
@@ -140,10 +392,102 @@ namespace JobHuntingAgent.Database
             using var reader = cmd.ExecuteReader();
             while (reader.Read())
             {
-                list.Add(ReadRecord(reader));
+                list.Add(ReadRecord(reader, includeBlobs: false));
             }
 
             return list;
+        }
+
+        public JobApplicationRecord? GetApplicationById(int id, bool includeBlobs = false)
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            string query = includeBlobs
+                ? @"
+                SELECT Id, JobHash, Company, Position, Location, Recruiter, DateGenerated,
+                       CvFileName, CvPath, CoverLetterFileName, CoverLetterPath, FolderDirectory,
+                       Status, SubmissionDateTime, JobDescriptionPath, SourceUrl,
+                       RawJobDescription, CreatedAt,
+                       COALESCE(LENGTH(Cv), 0), COALESCE(LENGTH(CoverLetter), 0), COALESCE(LENGTH(JobDescription), 0),
+                       Cv, CoverLetter, JobDescription
+                FROM JobApplications
+                WHERE Id = @Id
+                LIMIT 1"
+                : @"
+                SELECT Id, JobHash, Company, Position, Location, Recruiter, DateGenerated,
+                       CvFileName, CvPath, CoverLetterFileName, CoverLetterPath, FolderDirectory,
+                       Status, SubmissionDateTime, JobDescriptionPath, SourceUrl,
+                       RawJobDescription, CreatedAt,
+                       COALESCE(LENGTH(Cv), 0), COALESCE(LENGTH(CoverLetter), 0), COALESCE(LENGTH(JobDescription), 0)
+                FROM JobApplications
+                WHERE Id = @Id
+                LIMIT 1";
+
+            using var cmd = new SqliteCommand(query, connection);
+            cmd.Parameters.AddWithValue("@Id", id);
+            using var reader = cmd.ExecuteReader();
+            return reader.Read() ? ReadRecord(reader, includeBlobs) : null;
+        }
+
+        public (JobApplicationRecord Record, string? JobDescriptionText)? GetDecompressedJobDescription(int id)
+        {
+            var record = GetApplicationById(id, includeBlobs: true);
+            if (record == null) return null;
+
+            string? jdText = record.JobDescription;
+            if (string.IsNullOrWhiteSpace(jdText) && !string.IsNullOrWhiteSpace(record.JobDescriptionPath) && File.Exists(record.JobDescriptionPath))
+            {
+                jdText = File.ReadAllText(record.JobDescriptionPath);
+            }
+            if (string.IsNullOrWhiteSpace(jdText) && !string.IsNullOrWhiteSpace(record.FolderDirectory))
+            {
+                string fallbackPath = Path.Combine(record.FolderDirectory, "JobDescription.txt");
+                if (File.Exists(fallbackPath))
+                {
+                    jdText = File.ReadAllText(fallbackPath);
+                }
+            }
+            if (string.IsNullOrWhiteSpace(jdText))
+            {
+                jdText = record.RawJobDescription;
+            }
+
+            return (record, jdText);
+        }
+
+        public (byte[]? PdfBytes, string FileName)? GetDecompressedCvPdf(int id)
+        {
+            var record = GetApplicationById(id, includeBlobs: true);
+            if (record == null) return null;
+
+            string fileName = !string.IsNullOrWhiteSpace(record.CvFileName) ? record.CvFileName : $"CV_{id}.pdf";
+            if (record.Cv != null && record.Cv.Length > 0)
+            {
+                return (PdfCompression.Decompress(record.Cv), fileName);
+            }
+            if (!string.IsNullOrWhiteSpace(record.CvPath) && File.Exists(record.CvPath))
+            {
+                return (File.ReadAllBytes(record.CvPath), fileName);
+            }
+            return (null, fileName);
+        }
+
+        public (byte[]? PdfBytes, string FileName)? GetDecompressedCoverLetterPdf(int id)
+        {
+            var record = GetApplicationById(id, includeBlobs: true);
+            if (record == null) return null;
+
+            string fileName = !string.IsNullOrWhiteSpace(record.CoverLetterFileName) ? record.CoverLetterFileName : $"CoverLetter_{id}.pdf";
+            if (record.CoverLetter != null && record.CoverLetter.Length > 0)
+            {
+                return (PdfCompression.Decompress(record.CoverLetter), fileName);
+            }
+            if (!string.IsNullOrWhiteSpace(record.CoverLetterPath) && File.Exists(record.CoverLetterPath))
+            {
+                return (File.ReadAllBytes(record.CoverLetterPath), fileName);
+            }
+            return (null, fileName);
         }
 
         public bool UpdateStatus(int id, string newStatus, string? submissionDateTime = null)
@@ -208,9 +552,9 @@ namespace JobHuntingAgent.Database
             return null;
         }
 
-        private static JobApplicationRecord ReadRecord(SqliteDataReader reader)
+        private static JobApplicationRecord ReadRecord(SqliteDataReader reader, bool includeBlobs)
         {
-            return new JobApplicationRecord
+            var record = new JobApplicationRecord
             {
                 Id = reader.GetInt32(0),
                 JobHash = reader.GetString(1),
@@ -226,9 +570,32 @@ namespace JobHuntingAgent.Database
                 FolderDirectory = reader.GetString(11),
                 Status = reader.GetString(12),
                 SubmissionDateTime = reader.IsDBNull(13) ? null : reader.GetString(13),
-                RawJobDescription = reader.IsDBNull(14) ? null : reader.GetString(14),
-                CreatedAt = reader.GetString(15)
+                JobDescriptionPath = reader.IsDBNull(14) ? null : reader.GetString(14),
+                SourceUrl = reader.IsDBNull(15) ? null : reader.GetString(15),
+                RawJobDescription = reader.IsDBNull(16) ? null : reader.GetString(16),
+                CreatedAt = reader.GetString(17),
+                CvCompressedBytes = reader.IsDBNull(18) ? 0 : reader.GetInt32(18),
+                CoverLetterCompressedBytes = reader.IsDBNull(19) ? 0 : reader.GetInt32(19),
+                JobDescriptionCompressedBytes = reader.IsDBNull(20) ? 0 : reader.GetInt32(20)
             };
+
+            if (includeBlobs)
+            {
+                record.Cv = reader.IsDBNull(21) ? null : (byte[])reader[21];
+                record.CoverLetter = reader.IsDBNull(22) ? null : (byte[])reader[22];
+                if (!reader.IsDBNull(23))
+                {
+                    object jdObj = reader[23];
+                    record.JobDescription = jdObj switch
+                    {
+                        byte[] bytes => PdfCompression.DecompressText(bytes),
+                        string s => s,
+                        _ => jdObj.ToString()
+                    };
+                }
+            }
+
+            return record;
         }
     }
 }

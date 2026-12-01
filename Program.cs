@@ -282,6 +282,111 @@ namespace JobHuntingAgent
                 return Results.Ok(database.GetApplications());
             });
 
+            // Browse or export decompressed Job Description stored as binary BLOB in SQLite
+            app.MapGet("/api/applications/{id:int}/jd", (int id, HttpContext ctx, JobApplicationDb database) =>
+            {
+                var result = database.GetDecompressedJobDescription(id);
+                if (result == null)
+                {
+                    return Results.NotFound(new
+                    {
+                        success = false,
+                        errorCode = "NOT_FOUND",
+                        error = $"Application #{id} not found."
+                    });
+                }
+
+                var (record, jdText) = result.Value;
+                if (string.IsNullOrWhiteSpace(jdText))
+                {
+                    return Results.NotFound(new
+                    {
+                        success = false,
+                        errorCode = "JD_NOT_FOUND",
+                        error = $"No job description text stored for application #{id}."
+                    });
+                }
+
+                bool download = ctx.Request.Query["download"].ToString().Equals("true", StringComparison.OrdinalIgnoreCase)
+                             || ctx.Request.Query["export"].ToString().Equals("true", StringComparison.OrdinalIgnoreCase);
+
+                if (download)
+                {
+                    string safeName = SanitizeExportFileName($"JD_{record.Company}_{record.Position}.txt");
+                    byte[] bytes = System.Text.Encoding.UTF8.GetBytes(jdText);
+                    return Results.File(bytes, "text/plain; charset=utf-8", safeName);
+                }
+
+                return Results.Ok(new
+                {
+                    success = true,
+                    id = record.Id,
+                    company = record.Company,
+                    position = record.Position,
+                    location = record.Location,
+                    recruiter = record.Recruiter,
+                    dateGenerated = record.DateGenerated,
+                    sourceUrl = record.SourceUrl,
+                    jobDescriptionPath = record.JobDescriptionPath,
+                    jobDescriptionCompressedBytes = record.JobDescriptionCompressedBytes,
+                    jobDescription = jdText
+                });
+            });
+
+            // Download decompressed CV PDF stored as binary BLOB in SQLite
+            app.MapGet("/api/applications/{id:int}/cv", (int id, JobApplicationDb database) =>
+            {
+                var result = database.GetDecompressedCvPdf(id);
+                if (result == null)
+                {
+                    return Results.NotFound(new
+                    {
+                        success = false,
+                        errorCode = "NOT_FOUND",
+                        error = $"Application #{id} not found."
+                    });
+                }
+
+                if (result.Value.PdfBytes == null || result.Value.PdfBytes.Length == 0)
+                {
+                    return Results.NotFound(new
+                    {
+                        success = false,
+                        errorCode = "CV_NOT_FOUND",
+                        error = $"No CV PDF binary found for application #{id}."
+                    });
+                }
+
+                return Results.File(result.Value.PdfBytes, "application/pdf", result.Value.FileName);
+            });
+
+            // Download decompressed Cover Letter PDF stored as binary BLOB in SQLite
+            app.MapGet("/api/applications/{id:int}/cover-letter", (int id, JobApplicationDb database) =>
+            {
+                var result = database.GetDecompressedCoverLetterPdf(id);
+                if (result == null)
+                {
+                    return Results.NotFound(new
+                    {
+                        success = false,
+                        errorCode = "NOT_FOUND",
+                        error = $"Application #{id} not found."
+                    });
+                }
+
+                if (result.Value.PdfBytes == null || result.Value.PdfBytes.Length == 0)
+                {
+                    return Results.NotFound(new
+                    {
+                        success = false,
+                        errorCode = "COVER_LETTER_NOT_FOUND",
+                        error = $"No Cover Letter PDF binary found for application #{id}."
+                    });
+                }
+
+                return Results.File(result.Value.PdfBytes, "application/pdf", result.Value.FileName);
+            });
+
             // Update status endpoint (Applied, Sent, Interviewing, Rejected)
             app.MapPatch("/api/applications/{id:int}/status", (int id, HttpContext ctx, JobApplicationDb database) =>
             {
@@ -334,7 +439,16 @@ namespace JobHuntingAgent
                 }
 
                 string fileName = Path.GetFileName(fullPath);
-                return Results.File(fullPath, "application/pdf", fileName);
+                string ext = Path.GetExtension(fullPath).ToLowerInvariant();
+                string contentType = ext switch
+                {
+                    ".pdf" => "application/pdf",
+                    ".txt" => "text/plain; charset=utf-8",
+                    ".md" => "text/markdown; charset=utf-8",
+                    ".json" => "application/json; charset=utf-8",
+                    _ => "application/octet-stream"
+                };
+                return Results.File(fullPath, contentType, fileName);
             });
 
             // Start Kestrel web server in background
@@ -561,6 +675,16 @@ REST API (Chrome Extension Integration):
   GET  http://localhost:5005/api/applications      - List applications
   GET  http://localhost:5005/api/status            - Server, watcher & active profile status
 ");
+        }
+
+        private static string SanitizeExportFileName(string name)
+        {
+            string invalid = new string(Path.GetInvalidFileNameChars()) + " /\\:*?\"<>|";
+            foreach (char c in invalid)
+            {
+                name = name.Replace(c, '_');
+            }
+            return System.Text.RegularExpressions.Regex.Replace(name, @"_+", "_").Trim('_');
         }
 
         private static IResult BuildJobProcessingHttpResult(JobProcessingResult result)

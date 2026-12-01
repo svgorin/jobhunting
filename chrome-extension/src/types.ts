@@ -8,13 +8,37 @@ export interface JobApplication {
   dateGenerated: string;
   cvFileName: string;
   cvPath: string;
+  cvCompressedBytes?: number;
+  hasCvPdf?: boolean;
   coverLetterFileName: string;
   coverLetterPath: string;
+  coverLetterCompressedBytes?: number;
+  hasCoverLetterPdf?: boolean;
   folderDirectory: string;
   status: string;
   submissionDateTime?: string | null;
+  jobDescription?: string | null;
+  jobDescriptionCompressedBytes?: number;
+  hasJobDescription?: boolean;
+  jobDescriptionPath?: string | null;
+  sourceUrl?: string | null;
   rawJobDescription?: string | null;
   createdAt: string;
+}
+
+export interface JobDescriptionResponse {
+  success: boolean;
+  id?: number;
+  company?: string;
+  position?: string;
+  location?: string | null;
+  recruiter?: string | null;
+  dateGenerated?: string;
+  sourceUrl?: string | null;
+  jobDescriptionPath?: string | null;
+  jobDescription?: string;
+  error?: string;
+  errorCode?: string;
 }
 
 export interface RestrictionViolation {

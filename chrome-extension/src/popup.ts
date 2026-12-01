@@ -1,4 +1,4 @@
-import { AgentStatusResponse, JobApplication, PostJobResponse, StoredCaptureError } from "./types";
+import { AgentStatusResponse, JobApplication, JobDescriptionResponse, PostJobResponse, StoredCaptureError } from "./types";
 
 const API_BASE = "http://localhost:5005";
 const LAST_ERROR_STORAGE_KEY = "lastCaptureError";
@@ -7,10 +7,19 @@ class PopupController {
   private statusBadge = document.getElementById("connectionStatus") as HTMLElement;
   private profileBadge = document.getElementById("profileBadge") as HTMLElement;
   private captureBtn = document.getElementById("captureBtn") as HTMLButtonElement;
+  private togglePasteBtn = document.getElementById("togglePasteBtn") as HTMLButtonElement;
   private refreshBtn = document.getElementById("refreshBtn") as HTMLButtonElement;
   private tableBody = document.getElementById("tableBody") as HTMLTableSectionElement;
   private summaryText = document.getElementById("summaryText") as HTMLElement;
   private toast = document.getElementById("toast") as HTMLElement;
+
+  private pastePanel = document.getElementById("pastePanel") as HTMLElement;
+  private pasteJdInput = document.getElementById("pasteJdInput") as HTMLTextAreaElement;
+  private pasteSourceInput = document.getElementById("pasteSourceInput") as HTMLInputElement;
+  private readClipboardBtn = document.getElementById("readClipboardBtn") as HTMLButtonElement;
+  private closePasteBtn = document.getElementById("closePasteBtn") as HTMLButtonElement;
+  private clearPasteBtn = document.getElementById("clearPasteBtn") as HTMLButtonElement;
+  private submitPasteBtn = document.getElementById("submitPasteBtn") as HTMLButtonElement;
 
   private errorBanner = document.getElementById("errorBanner") as HTMLElement;
   private errorBannerIcon = document.getElementById("errorBannerIcon") as HTMLElement;
@@ -20,8 +29,18 @@ class PopupController {
   private errorBannerBody = document.getElementById("errorBannerBody") as HTMLElement;
   private dismissErrorBtn = document.getElementById("dismissErrorBtn") as HTMLButtonElement;
 
+  private jdModal = document.getElementById("jdModal") as HTMLElement;
+  private jdModalTitle = document.getElementById("jdModalTitle") as HTMLElement;
+  private jdModalMeta = document.getElementById("jdModalMeta") as HTMLElement;
+  private jdModalContent = document.getElementById("jdModalContent") as HTMLElement;
+  private jdModalCloseBtn = document.getElementById("jdModalCloseBtn") as HTMLButtonElement;
+  private jdModalCopyBtn = document.getElementById("jdModalCopyBtn") as HTMLButtonElement;
+  private jdModalExportBtn = document.getElementById("jdModalExportBtn") as HTMLAnchorElement;
+  private jdModalSourceLink = document.getElementById("jdModalSourceLink") as HTMLAnchorElement;
+
   private applications: JobApplication[] = [];
   private toastTimeout: number | null = null;
+  private activeModalJdText = "";
 
   constructor() {
     this.initEventListeners();
@@ -34,6 +53,33 @@ class PopupController {
     this.refreshBtn.addEventListener("click", () => this.loadApplications());
     this.captureBtn.addEventListener("click", () => this.captureActiveTab());
     this.dismissErrorBtn.addEventListener("click", () => this.clearErrorBanner());
+
+    this.togglePasteBtn.addEventListener("click", () => this.togglePastePanel());
+    this.closePasteBtn.addEventListener("click", () => this.pastePanel.classList.add("hidden"));
+    this.clearPasteBtn.addEventListener("click", () => {
+      this.pasteJdInput.value = "";
+      this.pasteSourceInput.value = "";
+      this.pasteJdInput.focus();
+    });
+    this.readClipboardBtn.addEventListener("click", () => this.pasteFromClipboard());
+    this.submitPasteBtn.addEventListener("click", () => this.submitPastedJd());
+    this.pasteJdInput.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        this.submitPastedJd();
+      }
+    });
+
+    this.jdModalCloseBtn.addEventListener("click", () => this.closeJdModal());
+    this.jdModal.addEventListener("click", (e) => {
+      if (e.target === this.jdModal) this.closeJdModal();
+    });
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && !this.jdModal.classList.contains("hidden")) {
+        this.closeJdModal();
+      }
+    });
+    this.jdModalCopyBtn.addEventListener("click", () => this.copyActiveJd());
   }
 
   private showToast(message: string, type: "success" | "error" | "info" = "info"): void {
@@ -259,7 +305,7 @@ class PopupController {
     if (!this.applications || this.applications.length === 0) {
       this.tableBody.innerHTML = `
         <tr>
-          <td colspan="5" class="placeholder-row">
+          <td colspan="6" class="placeholder-row">
             No job applications recorded yet. Click <strong>"Capture Active Tab"</strong> while on a job post!
           </td>
         </tr>`;
@@ -284,13 +330,46 @@ class PopupController {
       const tdDate = document.createElement("td");
       tdDate.innerHTML = `<span class="date-text">${this.escapeHtml(app.dateGenerated || app.createdAt || "")}</span>`;
 
-      // CV Download
+      // JD Browse & Export (decompressed on demand from SQLite binary BLOB)
+      const tdJd = document.createElement("td");
+      const hasJd = Boolean(app.hasJobDescription || app.jobDescription || app.rawJobDescription || app.jobDescriptionPath || app.folderDirectory);
+      if (hasJd) {
+        const actions = document.createElement("div");
+        actions.className = "jd-actions";
+
+        const jdSizeLabel = app.jobDescriptionCompressedBytes
+          ? ` (${(app.jobDescriptionCompressedBytes / 1024).toFixed(1)} KB compressed in DB)`
+          : "";
+
+        const viewBtn = document.createElement("button");
+        viewBtn.className = "jd-action-btn";
+        viewBtn.type = "button";
+        viewBtn.title = `Browse stored Job Description${jdSizeLabel}`;
+        viewBtn.textContent = "👁️ View";
+        viewBtn.addEventListener("click", () => this.openJdModal(app));
+
+        const exportLink = document.createElement("a");
+        exportLink.className = "jd-action-btn";
+        exportLink.href = `${API_BASE}/api/applications/${app.id}/jd?download=true`;
+        exportLink.title = `Export Job Description (.txt)${jdSizeLabel}`;
+        exportLink.textContent = "⬇️";
+        exportLink.target = "_blank";
+
+        actions.appendChild(viewBtn);
+        actions.appendChild(exportLink);
+        tdJd.appendChild(actions);
+      } else {
+        tdJd.innerHTML = '<span class="date-text">-</span>';
+      }
+
+      // CV Download (served decompressed from SQLite binary BLOB)
       const tdCv = document.createElement("td");
-      if (app.cvPath) {
+      if (app.hasCvPdf || app.cvPath) {
         const cvLink = document.createElement("a");
         cvLink.className = "download-link";
-        cvLink.href = `${API_BASE}/api/files/download?path=${encodeURIComponent(app.cvPath)}`;
-        cvLink.title = app.cvFileName || "Download Tailored CV PDF";
+        cvLink.href = `${API_BASE}/api/applications/${app.id}/cv`;
+        const sizeLabel = app.cvCompressedBytes ? ` (${(app.cvCompressedBytes / 1024).toFixed(1)} KB compressed in DB)` : "";
+        cvLink.title = `${app.cvFileName || "Download Tailored CV PDF"}${sizeLabel}`;
         cvLink.innerHTML = "📄 CV PDF";
         cvLink.target = "_blank";
         tdCv.appendChild(cvLink);
@@ -298,13 +377,14 @@ class PopupController {
         tdCv.innerHTML = '<span class="date-text">-</span>';
       }
 
-      // Cover Letter Download
+      // Cover Letter Download (served decompressed from SQLite binary BLOB)
       const tdCl = document.createElement("td");
-      if (app.coverLetterPath) {
+      if (app.hasCoverLetterPdf || app.coverLetterPath) {
         const clLink = document.createElement("a");
         clLink.className = "download-link";
-        clLink.href = `${API_BASE}/api/files/download?path=${encodeURIComponent(app.coverLetterPath)}`;
-        clLink.title = app.coverLetterFileName || "Download Cover Letter PDF";
+        clLink.href = `${API_BASE}/api/applications/${app.id}/cover-letter`;
+        const sizeLabel = app.coverLetterCompressedBytes ? ` (${(app.coverLetterCompressedBytes / 1024).toFixed(1)} KB compressed in DB)` : "";
+        clLink.title = `${app.coverLetterFileName || "Download Cover Letter PDF"}${sizeLabel}`;
         clLink.innerHTML = "✉️ Cover Letter";
         clLink.target = "_blank";
         tdCl.appendChild(clLink);
@@ -332,11 +412,71 @@ class PopupController {
 
       tr.appendChild(tdCompany);
       tr.appendChild(tdDate);
+      tr.appendChild(tdJd);
       tr.appendChild(tdCv);
       tr.appendChild(tdCl);
       tr.appendChild(tdStatus);
 
       this.tableBody.appendChild(tr);
+    }
+  }
+
+  private async openJdModal(app: JobApplication): Promise<void> {
+    this.jdModalTitle.textContent = `${app.company} — ${app.position}`;
+    const metaParts = [app.location, app.dateGenerated || app.createdAt, app.recruiter ? `Recruiter: ${app.recruiter}` : null].filter(Boolean);
+    this.jdModalMeta.textContent = metaParts.join(" • ");
+    this.jdModalExportBtn.href = `${API_BASE}/api/applications/${app.id}/jd?download=true`;
+    this.jdModalExportBtn.target = "_blank";
+
+    if (app.sourceUrl && /^https?:\/\//i.test(app.sourceUrl)) {
+      this.jdModalSourceLink.href = app.sourceUrl;
+      this.jdModalSourceLink.classList.remove("hidden");
+    } else {
+      this.jdModalSourceLink.classList.add("hidden");
+    }
+
+    const immediateText = app.jobDescription || app.rawJobDescription || "";
+    this.activeModalJdText = immediateText;
+    this.jdModalContent.textContent = immediateText || "Loading full job description...";
+    this.jdModal.classList.remove("hidden");
+
+    // Fetch canonical full JD from DB/API endpoint
+    try {
+      const res = await fetch(`${API_BASE}/api/applications/${app.id}/jd`);
+      if (res.ok) {
+        const data: JobDescriptionResponse = await res.json();
+        if (data.success && data.jobDescription) {
+          this.activeModalJdText = data.jobDescription;
+          this.jdModalContent.textContent = data.jobDescription;
+          if (data.sourceUrl && /^https?:\/\//i.test(data.sourceUrl)) {
+            this.jdModalSourceLink.href = data.sourceUrl;
+            this.jdModalSourceLink.classList.remove("hidden");
+          }
+          return;
+        }
+      }
+      if (!immediateText) {
+        const errData = await this.parseApiResponse(res);
+        this.jdModalContent.textContent = `Could not load job description: ${errData.error || `HTTP ${res.status}`}`;
+      }
+    } catch (err: any) {
+      if (!immediateText) {
+        this.jdModalContent.textContent = `Failed to load job description: ${err?.message || err}`;
+      }
+    }
+  }
+
+  private closeJdModal(): void {
+    this.jdModal.classList.add("hidden");
+  }
+
+  private async copyActiveJd(): Promise<void> {
+    if (!this.activeModalJdText) return;
+    try {
+      await navigator.clipboard.writeText(this.activeModalJdText);
+      this.showToast("Job description copied to clipboard!", "success");
+    } catch (err: any) {
+      this.showToast(`Failed to copy JD: ${err?.message || err}`, "error");
     }
   }
 
@@ -380,10 +520,127 @@ class PopupController {
     }
   }
 
+  private togglePastePanel(): void {
+    const isHidden = this.pastePanel.classList.toggle("hidden");
+    if (!isHidden) {
+      this.pasteJdInput.focus();
+    }
+  }
+
+  private async pasteFromClipboard(): Promise<void> {
+    try {
+      const clipText = await navigator.clipboard.readText();
+      if (!clipText || !clipText.trim()) {
+        this.showToast("Clipboard is empty.", "info");
+        return;
+      }
+      this.pasteJdInput.value = clipText.trim();
+      this.pasteJdInput.focus();
+      this.showToast("Pasted text from clipboard.", "info");
+    } catch (err: any) {
+      this.showToast(`Clipboard read blocked — press Ctrl+V in the box instead. (${err?.message || ""})`, "info");
+      this.pasteJdInput.focus();
+    }
+  }
+
+  private async submitPastedJd(): Promise<void> {
+    const text = this.pasteJdInput.value.trim();
+    if (text.length < 30) {
+      this.showToast("Please paste a full job description (at least 30 characters).", "error");
+      this.pasteJdInput.focus();
+      return;
+    }
+
+    const sourceUrl = this.pasteSourceInput.value.trim() || undefined;
+    this.submitPasteBtn.disabled = true;
+    this.captureBtn.disabled = true;
+    this.submitPasteBtn.textContent = "⏳ Processing...";
+
+    try {
+      const ok = await this.submitJobDescription(text, sourceUrl);
+      if (ok) {
+        this.pasteJdInput.value = "";
+        this.pasteSourceInput.value = "";
+        this.pastePanel.classList.add("hidden");
+      }
+    } finally {
+      this.submitPasteBtn.disabled = false;
+      this.captureBtn.disabled = false;
+      this.submitPasteBtn.textContent = "🚀 Send to Agent";
+    }
+  }
+
+  private async submitJobDescription(content: string, sourceUrl?: string): Promise<boolean> {
+    await this.clearErrorBanner();
+    this.showToast("Brushing noise, checking restrictions & tailoring CV with Agent...", "info");
+
+    try {
+      const res = await fetch(`${API_BASE}/api/job-description`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          content,
+          sourceUrl,
+        }),
+      });
+
+      const data = await this.parseApiResponse(res);
+
+      if (res.ok && data.success) {
+        await this.clearErrorBanner();
+        this.showToast(`Success! Tailored documents created for ${data.company} - ${data.position}`, "success");
+        await this.loadApplications();
+        return true;
+      }
+
+      const storedErr: StoredCaptureError = {
+        httpStatus: res.status,
+        errorCode: data.errorCode || (data.isDuplicate ? "DUPLICATE_APPLICATION" : `HTTP_${res.status}`),
+        error: data.error || (data.isDuplicate ? "Duplicate application detected!" : "Agent processing failed."),
+        company: data.company,
+        position: data.position,
+        location: data.location,
+        isDuplicate: data.isDuplicate,
+        existingRecordId: data.existingRecordId,
+        missingFields: data.missingFields,
+        restrictionViolations: data.restrictionViolations,
+        missingRequirements: data.missingRequirements,
+        timestamp: new Date().toISOString(),
+      };
+
+      try {
+        await chrome.storage.local.set({ [LAST_ERROR_STORAGE_KEY]: storedErr });
+      } catch {
+        // ignore
+      }
+
+      this.showErrorBanner(storedErr);
+
+      const shortToast =
+        storedErr.restrictionViolations && storedErr.restrictionViolations.length > 0
+          ? `Rejected: ${storedErr.restrictionViolations.length} restriction violation(s) — see details below.`
+          : storedErr.missingRequirements && storedErr.missingRequirements.length > 0
+            ? `Rejected: ${storedErr.missingRequirements.length} missing required skill(s) — see details below.`
+            : storedErr.error;
+      this.showToast(shortToast, "error");
+      return false;
+    } catch (err: any) {
+      const message = err?.message || String(err);
+      const storedErr: StoredCaptureError = {
+        errorCode: message.toLowerCase().includes("fetch") ? "CONNECTION_FAILED" : "CAPTURE_ERROR",
+        error: message,
+        timestamp: new Date().toISOString(),
+      };
+      this.showErrorBanner(storedErr);
+      this.showToast(message, "error");
+      return false;
+    }
+  }
+
   private async captureActiveTab(): Promise<void> {
     this.captureBtn.disabled = true;
+    this.submitPasteBtn.disabled = true;
     this.captureBtn.textContent = "⏳ Capturing...";
-    await this.clearErrorBanner();
 
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -404,59 +661,11 @@ class PopupController {
 
       if (!response || !response.text || response.text.trim().length < 50) {
         throw new Error(
-          "Could not extract job description from active tab. Please highlight the text or open a job post."
+          "Could not extract job description from active tab. Highlight text, open a job post, or use 'Paste Text'."
         );
       }
 
-      this.showToast("Validating restrictions & generating tailored CV with Agent...", "info");
-
-      const res = await fetch(`${API_BASE}/api/job-description`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content: response.text,
-          sourceUrl: response.url,
-        }),
-      });
-
-      const data = await this.parseApiResponse(res);
-
-      if (res.ok && data.success) {
-        await this.clearErrorBanner();
-        this.showToast(`Success! Tailored documents created for ${data.company} - ${data.position}`, "success");
-        await this.loadApplications();
-      } else {
-        const storedErr: StoredCaptureError = {
-          httpStatus: res.status,
-          errorCode: data.errorCode || (data.isDuplicate ? "DUPLICATE_APPLICATION" : `HTTP_${res.status}`),
-          error: data.error || (data.isDuplicate ? "Duplicate application detected!" : "Agent processing failed."),
-          company: data.company,
-          position: data.position,
-          location: data.location,
-          isDuplicate: data.isDuplicate,
-          existingRecordId: data.existingRecordId,
-          missingFields: data.missingFields,
-          restrictionViolations: data.restrictionViolations,
-          missingRequirements: data.missingRequirements,
-          timestamp: new Date().toISOString(),
-        };
-
-        try {
-          await chrome.storage.local.set({ [LAST_ERROR_STORAGE_KEY]: storedErr });
-        } catch {
-          // ignore
-        }
-
-        this.showErrorBanner(storedErr);
-
-        const shortToast =
-          storedErr.restrictionViolations && storedErr.restrictionViolations.length > 0
-            ? `Rejected: ${storedErr.restrictionViolations.length} restriction violation(s) — see details below.`
-            : storedErr.missingRequirements && storedErr.missingRequirements.length > 0
-              ? `Rejected: ${storedErr.missingRequirements.length} missing required skill(s) — see details below.`
-              : storedErr.error;
-        this.showToast(shortToast, "error");
-      }
+      await this.submitJobDescription(response.text, response.url);
     } catch (err: any) {
       const message = err?.message || String(err);
       const storedErr: StoredCaptureError = {
@@ -468,14 +677,15 @@ class PopupController {
       this.showToast(message, "error");
     } finally {
       this.captureBtn.disabled = false;
-      this.captureBtn.textContent = "📥 Capture Active Tab";
+      this.submitPasteBtn.disabled = false;
+      this.captureBtn.textContent = "📥 Capture Tab";
     }
   }
 
   private renderError(message: string): void {
     this.tableBody.innerHTML = `
       <tr>
-        <td colspan="5" class="placeholder-row" style="color: #f87171;">
+        <td colspan="6" class="placeholder-row" style="color: #f87171;">
           ⚠️ ${this.escapeHtml(message)}
         </td>
       </tr>`;
