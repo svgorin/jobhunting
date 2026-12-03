@@ -561,6 +561,20 @@ namespace JobHuntingAgent.Database
             return cmd.ExecuteNonQuery() > 0;
         }
 
+        public JobApplicationRecord? DeleteApplication(int id)
+        {
+            var existing = GetApplicationById(id, includeBlobs: false);
+            if (existing == null) return null;
+
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            using var cmd = new SqliteCommand("DELETE FROM JobApplications WHERE Id = @Id", connection);
+            cmd.Parameters.AddWithValue("@Id", id);
+            int rows = cmd.ExecuteNonQuery();
+            return rows > 0 ? existing : null;
+        }
+
         public void SaveLearnedProfile(string profileJson, string? masterCvPath, string? coverLetterTemplatePath)
         {
             using var connection = new SqliteConnection(_connectionString);

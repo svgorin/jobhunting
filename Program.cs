@@ -30,7 +30,8 @@ namespace JobHuntingAgent
                     ? $"{config.ApiKey.Substring(0, 4)}...{config.ApiKey.Substring(config.ApiKey.Length - 4)}"
                     : "***";
                 Console.ForegroundColor = ConsoleColor.Green;
-                Console.WriteLine($"[Config] Gemini API Key loaded successfully: {maskedKey}");
+                string sourceNote = string.IsNullOrWhiteSpace(config.ApiKeySource) ? "" : $" (source: {config.ApiKeySource})";
+                Console.WriteLine($"[Config] Gemini API Key loaded successfully: {maskedKey}{sourceNote}");
                 Console.ResetColor();
             }
             else
@@ -413,6 +414,33 @@ namespace JobHuntingAgent
                     : Results.NotFound(new { success = false, errorCode = "NOT_FOUND", error = $"Application #{id} not found." });
             });
 
+            // Delete application endpoint
+            app.MapDelete("/api/applications/{id:int}", (int id, JobApplicationDb database) =>
+            {
+                var deleted = database.DeleteApplication(id);
+                if (deleted == null)
+                {
+                    return Results.NotFound(new
+                    {
+                        success = false,
+                        errorCode = "NOT_FOUND",
+                        error = $"Application #{id} not found."
+                    });
+                }
+
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine($"[Database] Deleted application #{deleted.Id} ({deleted.Company} - {deleted.Position}).");
+                Console.ResetColor();
+
+                return Results.Ok(new
+                {
+                    success = true,
+                    id = deleted.Id,
+                    company = deleted.Company,
+                    position = deleted.Position
+                });
+            });
+
             // File download endpoint for CV and Cover Letter
             app.MapGet("/api/files/download", (HttpContext ctx, GeminiConfig cfg) =>
             {
@@ -559,6 +587,23 @@ namespace JobHuntingAgent
                     continue;
                 }
 
+                if (input.StartsWith("/delete ", StringComparison.OrdinalIgnoreCase))
+                {
+                    var parts = input.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 2 && int.TryParse(parts[1], out int appId))
+                    {
+                        var deleted = db.DeleteApplication(appId);
+                        Console.WriteLine(deleted != null
+                            ? $"Deleted application #{deleted.Id} ({deleted.Company} - {deleted.Position})."
+                            : $"Application #{appId} not found.");
+                    }
+                    else
+                    {
+                        Console.WriteLine("Usage: /delete <id>");
+                    }
+                    continue;
+                }
+
                 if (input.StartsWith("/jd ", StringComparison.OrdinalIgnoreCase))
                 {
                     string jdArg = input.Substring(4).Trim().Trim('\"', '\'');
@@ -667,6 +712,7 @@ Slash Commands:
   /scan                             - Re-check latest profile JSON (or re-scan Master CV & templates)
   /list                             - List all applications stored in SQLite database
   /status <id> <new_status>         - Update status (Applied, Sent, Interviewing, Rejected, Rejected/don't reach)
+  /delete <id>                      - Delete an application record from SQLite database
   /jd <file_path_or_text>           - Process a job description file or raw JD text
   /clear                            - Clear Gemini conversation history
 

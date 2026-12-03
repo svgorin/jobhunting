@@ -8,6 +8,7 @@ namespace JobHuntingAgent.Configuration
     public class GeminiConfig
     {
         public string ApiKey { get; set; } = string.Empty;
+        public string ApiKeySource { get; set; } = string.Empty;
         public string ModelName { get; set; } = "gemini-3.8-flash";
         public string BaseUrl { get; set; } = "https://generativelanguage.googleapis.com";
         public string WorkDirectory { get; set; } = Directory.GetCurrentDirectory();
@@ -50,7 +51,11 @@ namespace JobHuntingAgent.Configuration
                         if (gemProp.TryGetProperty("ApiKey", out var kProp))
                         {
                             string? k = kProp.GetString();
-                            if (!string.IsNullOrWhiteSpace(k)) config.ApiKey = k.Trim();
+                            if (!string.IsNullOrWhiteSpace(k))
+                            {
+                                config.ApiKey = k.Trim();
+                                config.ApiKeySource = localSettings;
+                            }
                         }
                     }
                 }
@@ -80,14 +85,26 @@ namespace JobHuntingAgent.Configuration
                 }
             }
 
-            // 4. Resolve API Key if not set yet
+            // 4. Resolve API Key if not set yet (env vars first, then FancyApp fallback)
             if (string.IsNullOrWhiteSpace(config.ApiKey))
             {
-                string? envKey = Environment.GetEnvironmentVariable("GEMINI_API_KEY");
-                if (!string.IsNullOrWhiteSpace(envKey))
+                string[] envVarNames = new[] { "GEMINI_API_KEY", "Gemini-API-Key", "GOOGLE_API_KEY" };
+                EnvironmentVariableTarget[] scopes = OperatingSystem.IsWindows()
+                    ? new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.User, EnvironmentVariableTarget.Machine }
+                    : new[] { EnvironmentVariableTarget.Process };
+
+                foreach (var scope in scopes)
                 {
-                    config.ApiKey = envKey.Trim();
-                    return config;
+                    foreach (var varName in envVarNames)
+                    {
+                        string? envKey = Environment.GetEnvironmentVariable(varName, scope);
+                        if (!string.IsNullOrWhiteSpace(envKey))
+                        {
+                            config.ApiKey = envKey.Trim();
+                            config.ApiKeySource = $"env:{varName} ({scope})";
+                            return config;
+                        }
+                    }
                 }
 
                 // Check FancyApp
@@ -102,6 +119,7 @@ namespace JobHuntingAgent.Configuration
                 {
                     if (File.Exists(path) && TryExtractApiKey(path, config))
                     {
+                        config.ApiKeySource = path;
                         return config;
                     }
                 }
@@ -115,6 +133,7 @@ namespace JobHuntingAgent.Configuration
                     if (match.Success && !string.IsNullOrWhiteSpace(match.Groups[1].Value))
                     {
                         config.ApiKey = match.Groups[1].Value.Trim();
+                        config.ApiKeySource = parserPath;
                         return config;
                     }
                 }

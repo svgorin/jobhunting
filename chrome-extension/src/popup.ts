@@ -383,7 +383,7 @@ class PopupController {
     if (!this.applications || this.applications.length === 0) {
       this.tableBody.innerHTML = `
         <tr>
-          <td colspan="6" class="placeholder-row">
+          <td colspan="7" class="placeholder-row">
             No job applications recorded yet. Click <strong>"Capture Active Tab"</strong> while on a job post!
           </td>
         </tr>`;
@@ -402,7 +402,7 @@ class PopupController {
     if (filteredApplications.length === 0) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 6;
+      td.colSpan = 7;
       td.className = "placeholder-row";
       td.innerHTML = `No applications matching company "<strong>${this.escapeHtml(this.companyFilterQuery)}</strong>".`;
 
@@ -420,6 +420,11 @@ class PopupController {
 
     for (const app of filteredApplications) {
       const tr = document.createElement("tr");
+
+      // Application ID
+      const tdId = document.createElement("td");
+      tdId.className = "id-cell";
+      tdId.innerHTML = `<span class="app-id-badge">#${this.escapeHtml(String(app.id))}</span>`;
 
       // Company & Position
       const tdCompany = document.createElement("td");
@@ -498,6 +503,7 @@ class PopupController {
       const tdStatus = document.createElement("td");
       this.renderStatusCell(app, tdStatus, tr);
 
+      tr.appendChild(tdId);
       tr.appendChild(tdCompany);
       tr.appendChild(tdDate);
       tr.appendChild(tdJd);
@@ -573,13 +579,26 @@ class PopupController {
     const statusWrap = document.createElement("div");
     statusWrap.className = "status-cell";
 
+    const topRow = document.createElement("div");
+    topRow.className = "status-top-row";
+
+    const btnDelete = document.createElement("button");
+    btnDelete.type = "button";
+    btnDelete.className = "btn btn-icon-delete";
+    btnDelete.title = `Delete application #${app.id}`;
+    btnDelete.setAttribute("aria-label", `Delete application #${app.id}`);
+    btnDelete.textContent = "🗑️";
+    btnDelete.addEventListener("click", () => this.deleteApplication(app, btnDelete));
+
     if (isRejectedDoNotReach(app.status)) {
       row.classList.add("row-blocked");
       const tag = document.createElement("span");
       tag.className = "rejected-dnr-tag";
       tag.title = "Future CV generation for this company is blocked";
       tag.textContent = "🚫 Rejected/don't reach";
-      statusWrap.appendChild(tag);
+      topRow.appendChild(tag);
+      topRow.appendChild(btnDelete);
+      statusWrap.appendChild(topRow);
       container.appendChild(statusWrap);
       return;
     }
@@ -594,15 +613,18 @@ class PopupController {
         <span class="sent-tag">✓ Sent</span>
         <div class="sent-sub">${this.escapeHtml(dateStr)}</div>
       `;
-      statusWrap.appendChild(sentInfo);
+      topRow.appendChild(sentInfo);
     } else {
       const btnSent = document.createElement("button");
       btnSent.type = "button";
       btnSent.className = "btn btn-sm btn-sent";
       btnSent.textContent = "Mark as Sent";
       btnSent.addEventListener("click", () => this.markAsSent(app, btnSent, container, row));
-      statusWrap.appendChild(btnSent);
+      topRow.appendChild(btnSent);
     }
+
+    topRow.appendChild(btnDelete);
+    statusWrap.appendChild(topRow);
 
     const btnRejectDnr = document.createElement("button");
     btnRejectDnr.type = "button";
@@ -684,6 +706,39 @@ class PopupController {
       this.showErrorBanner({
         errorCode: "STATUS_UPDATE_FAILED",
         error: `Failed to mark application #${app.id} as "${STATUS_REJECTED_DO_NOT_REACH}": ${message}`,
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+
+  private async deleteApplication(app: JobApplication, button: HTMLButtonElement): Promise<void> {
+    const confirmed = window.confirm(
+      `Delete application #${app.id} (${app.company} — ${app.position}) from the database?`
+    );
+    if (!confirmed) return;
+
+    button.disabled = true;
+
+    try {
+      const res = await fetch(`${API_BASE}/api/applications/${app.id}`, {
+        method: "DELETE",
+      });
+
+      if (!res.ok) {
+        const errData = await this.parseApiResponse(res);
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+
+      this.applications = this.applications.filter((a) => a.id !== app.id);
+      this.renderTable();
+      this.showToast(`Deleted application #${app.id} (${app.company}).`, "success");
+    } catch (err: any) {
+      button.disabled = false;
+      const message = err?.message || "Unknown error";
+      this.showToast(`Failed to delete application: ${message}`, "error");
+      this.showErrorBanner({
+        errorCode: "DELETE_FAILED",
+        error: `Failed to delete application #${app.id}: ${message}`,
         timestamp: new Date().toISOString(),
       });
     }
@@ -893,7 +948,7 @@ class PopupController {
   private renderError(message: string): void {
     this.tableBody.innerHTML = `
       <tr>
-        <td colspan="6" class="placeholder-row" style="color: #f87171;">
+        <td colspan="7" class="placeholder-row" style="color: #f87171;">
           ⚠️ ${this.escapeHtml(message)}
         </td>
       </tr>`;
