@@ -276,6 +276,57 @@ namespace JobHuntingAgent.Database
             }
         }
 
+        public const string StatusRejectedDoNotReach = "Rejected/don't reach";
+
+        public static bool IsRejectedDoNotReachStatus(string? status)
+        {
+            if (string.IsNullOrWhiteSpace(status)) return false;
+            string s = status.Trim();
+            return s.Equals(StatusRejectedDoNotReach, StringComparison.OrdinalIgnoreCase)
+                || s.Contains("don't reach", StringComparison.OrdinalIgnoreCase)
+                || s.Contains("dont reach", StringComparison.OrdinalIgnoreCase)
+                || s.Contains("do not reach", StringComparison.OrdinalIgnoreCase);
+        }
+
+        public (bool IsBlocked, JobApplicationRecord? BlockedRecord) CheckCompanyDoNotReach(string company)
+        {
+            if (string.IsNullOrWhiteSpace(company))
+                return (false, null);
+
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            string query = @"
+                SELECT Id, JobHash, Company, Position, Location, Recruiter, DateGenerated,
+                       CvFileName, CvPath, CoverLetterFileName, CoverLetterPath, FolderDirectory,
+                       Status, SubmissionDateTime, JobDescriptionPath, SourceUrl,
+                       RawJobDescription, CreatedAt,
+                       COALESCE(LENGTH(Cv), 0), COALESCE(LENGTH(CoverLetter), 0), COALESCE(LENGTH(JobDescription), 0)
+                FROM JobApplications
+                WHERE LOWER(TRIM(Company)) = LOWER(TRIM(@Company))
+                  AND (
+                      LOWER(TRIM(Status)) = LOWER(@ExactStatus)
+                      OR LOWER(Status) LIKE '%don''t reach%'
+                      OR LOWER(Status) LIKE '%dont reach%'
+                      OR LOWER(Status) LIKE '%do not reach%'
+                  )
+                ORDER BY Id DESC
+                LIMIT 1";
+
+            using var cmd = new SqliteCommand(query, connection);
+            cmd.Parameters.AddWithValue("@Company", company.Trim());
+            cmd.Parameters.AddWithValue("@ExactStatus", StatusRejectedDoNotReach);
+
+            using var reader = cmd.ExecuteReader();
+            if (reader.Read())
+            {
+                var record = ReadRecord(reader, includeBlobs: false);
+                return (true, record);
+            }
+
+            return (false, null);
+        }
+
         public (bool IsDuplicate, JobApplicationRecord? ExistingRecord) CheckDuplicate(string jobHash, string company, string position)
         {
             using var connection = new SqliteConnection(_connectionString);

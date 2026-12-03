@@ -25,7 +25,7 @@ namespace JobHuntingAgent.Database
         public int CoverLetterCompressedBytes { get; set; }
         public bool HasCoverLetterPdf => CoverLetterCompressedBytes > 0 || (CoverLetter != null && CoverLetter.Length > 0) || !string.IsNullOrWhiteSpace(CoverLetterPath);
         public string FolderDirectory { get; set; } = string.Empty;
-        public string Status { get; set; } = "Applied"; // Applied, Interviewing, Rejected
+        public string Status { get; set; } = "Applied"; // Applied, Sent, Interviewing, Rejected, Rejected/don't reach
         public string? SubmissionDateTime { get; set; }
         [JsonIgnore]
         public string? JobDescription { get; set; }

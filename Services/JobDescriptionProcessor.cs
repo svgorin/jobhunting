@@ -44,6 +44,7 @@ namespace JobHuntingAgent.Services
         public List<RestrictionViolation>? RestrictionViolations { get; set; }
         public List<MissingRequirement>? MissingRequirements { get; set; }
         public bool IsDuplicate { get; set; }
+        public bool IsClosed { get; set; }
         public int? ExistingRecordId { get; set; }
 
         public int ApplicationId { get; set; }
@@ -85,6 +86,35 @@ namespace JobHuntingAgent.Services
         private readonly JobApplicationDb _db;
         private readonly WorkspaceLearner _learner;
         private readonly string _workDir;
+
+        private static readonly Regex[] ClosedJobPatterns = new[]
+        {
+            new Regex(@"\bno\s+longer\s+accepting\s+(?:applications|applicants|resumes|candidates)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+            new Regex(@"\bnot\s+(?:currently\s+)?accepting\s+(?:new\s+)?(?:applications|applicants|resumes|candidates)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+            new Regex(@"\b(?:this\s+)?(?:job\s+posting|job|position|role|posting|opening|vacancy|requisition)\s+(?:is\s+no\s+longer\s+available|has\s+expired|is\s+(?:now\s+)?closed|has\s+been\s+closed|has\s+been\s+filled|is\s+filled)\b", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+            new Regex(@"\bapplications?\s+(?:are|have)\s+(?:now\s+)?closed\b", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+            new Regex(@"\bapplication\s+(?:window|period)\s+(?:is|has)\s+closed\b", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+            new Regex(@"\bapplication\s+deadline\s+has\s+passed\b", RegexOptions.IgnoreCase | RegexOptions.Compiled),
+        };
+
+        public static string? DetectClosedJobPosting(string? text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return null;
+            }
+
+            foreach (var pattern in ClosedJobPatterns)
+            {
+                var match = pattern.Match(text);
+                if (match.Success)
+                {
+                    return Regex.Replace(match.Value, @"\s+", " ").Trim();
+                }
+            }
+
+            return null;
+        }
 
         public JobDescriptionProcessor(GeminiConfig config, JobApplicationDb db, WorkspaceLearner learner, string? workDir = null)
         {
@@ -129,6 +159,28 @@ namespace JobHuntingAgent.Services
                 ? DocumentReaders.ReadCleanHtml(rawContent)
                 : rawContent.Trim();
 
+            // Step 0: Reject closed / expired job postings immediately before calling Gemini
+            string? closedIndicator = DetectClosedJobPosting(rawCleanedText);
+            if (!string.IsNullOrWhiteSpace(closedIndicator))
+            {
+                var hint = ExtractHeuristic(rawCleanedText);
+                string closedMsg = $"Job posting is closed and cannot be applied to (detected: \"{closedIndicator}\").";
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.WriteLine($"[Processor] REJECTED (JOB_CLOSED): {closedMsg}");
+                Console.ResetColor();
+
+                return new JobProcessingResult
+                {
+                    Success = false,
+                    ErrorCode = "JOB_CLOSED",
+                    IsClosed = true,
+                    ErrorMessage = closedMsg,
+                    Company = hint.Company ?? string.Empty,
+                    Position = hint.Position ?? string.Empty,
+                    Location = hint.Location
+                };
+            }
+
             // Step 1: Ensure candidate profile is learned
             var candidateProfile = await _learner.LearnFromWorkspaceAsync();
 
@@ -169,7 +221,39 @@ namespace JobHuntingAgent.Services
             // Compute hash on the noise-brushed JD for reliable duplicate detection
             string jobHash = ComputeContentHash(cleanedText);
 
-            // Step 4: Duplicate detection
+            // Step 4a: Check if company is marked "Rejected/don't reach"
+            var (isDoNotReach, blockedRecord) = _db.CheckCompanyDoNotReach(company);
+            if (isDoNotReach && blockedRecord != null)
+            {
+                string blockDetail = $"Company '{company}' is marked as '{blockedRecord.Status}' (Record #{blockedRecord.Id}: {blockedRecord.Position}, {blockedRecord.DateGenerated}). Do not generate a CV or reach out to this company.";
+                string blockMsg = $"WARNING: Company '{company}' has status '{blockedRecord.Status}' (Record #{blockedRecord.Id} — {blockedRecord.Position}, {blockedRecord.DateGenerated}). CV generation blocked.";
+                Console.ForegroundColor = ConsoleColor.Red;
+                Console.WriteLine($"[Processor] Blocked (COMPANY_REJECTED_DO_NOT_REACH): {blockMsg}");
+                Console.ResetColor();
+
+                return new JobProcessingResult
+                {
+                    Success = false,
+                    ErrorCode = "COMPANY_REJECTED_DO_NOT_REACH",
+                    ErrorMessage = blockMsg,
+                    ExistingRecordId = blockedRecord.Id,
+                    Company = company,
+                    Position = position,
+                    Location = extracted.Location,
+                    Recruiter = extracted.Recruiter,
+                    RestrictionViolations = new List<RestrictionViolation>
+                    {
+                        new RestrictionViolation
+                        {
+                            Category = "company_do_not_reach",
+                            Rule = JobApplicationDb.StatusRejectedDoNotReach,
+                            Detail = blockDetail
+                        }
+                    }
+                };
+            }
+
+            // Step 4b: Duplicate detection
             var (isDuplicate, existingRecord) = _db.CheckDuplicate(jobHash, company, position);
             if (isDuplicate && existingRecord != null)
             {
@@ -725,9 +809,21 @@ Return ONLY a single valid JSON object strictly matching this schema:
         {
             var details = new ExtractedJobDetails();
 
+            var labeledComp = Regex.Match(text, @"^\s*Company:\s*([^\r\n]+)", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+            if (labeledComp.Success) details.Company = labeledComp.Groups[1].Value.Trim();
+
+            var labeledPos = Regex.Match(text, @"^\s*Position(?:\s+Title)?:\s*([^\r\n]+)", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+            if (labeledPos.Success) details.Position = labeledPos.Groups[1].Value.Trim();
+
+            var labeledLoc = Regex.Match(text, @"^\s*Location:\s*([^\r\n]+)", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+            if (labeledLoc.Success) details.Location = labeledLoc.Groups[1].Value.Trim();
+
             // Look for Company logo or company name patterns
-            var compMatch = Regex.Match(text, @"Company logo for,\s*([^\r\n\.]+)", RegexOptions.IgnoreCase);
-            if (compMatch.Success) details.Company = compMatch.Groups[1].Value.Trim();
+            if (string.IsNullOrEmpty(details.Company))
+            {
+                var compMatch = Regex.Match(text, @"Company logo for,\s*([^\r\n\.]+)", RegexOptions.IgnoreCase);
+                if (compMatch.Success) details.Company = compMatch.Groups[1].Value.Trim();
+            }
 
             if (string.IsNullOrEmpty(details.Company))
             {
@@ -736,12 +832,18 @@ Return ONLY a single valid JSON object strictly matching this schema:
             }
 
             // Look for Senior / Engineer position title
-            var posMatch = Regex.Match(text, @"(Senior [^\r\n]+(?:Engineer|Developer|Architect)[^\r\n]*)", RegexOptions.IgnoreCase);
-            if (posMatch.Success) details.Position = posMatch.Groups[1].Value.Trim();
+            if (string.IsNullOrEmpty(details.Position))
+            {
+                var posMatch = Regex.Match(text, @"(Senior [^\r\n]+(?:Engineer|Developer|Architect)[^\r\n]*)", RegexOptions.IgnoreCase);
+                if (posMatch.Success) details.Position = posMatch.Groups[1].Value.Trim();
+            }
 
             // Location
-            var locMatch = Regex.Match(text, @"(Israel[^\r\n]*|Tel Aviv[^\r\n]*)", RegexOptions.IgnoreCase);
-            if (locMatch.Success) details.Location = locMatch.Groups[1].Value.Trim();
+            if (string.IsNullOrEmpty(details.Location))
+            {
+                var locMatch = Regex.Match(text, @"(Israel[^\r\n]*|Tel Aviv[^\r\n]*)", RegexOptions.IgnoreCase);
+                if (locMatch.Success) details.Location = locMatch.Groups[1].Value.Trim();
+            }
 
             return details;
         }

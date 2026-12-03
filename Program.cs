@@ -548,13 +548,13 @@ namespace JobHuntingAgent
                     var parts = input.Split(' ', StringSplitOptions.RemoveEmptyEntries);
                     if (parts.Length >= 3 && int.TryParse(parts[1], out int appId))
                     {
-                        string newStatus = parts[2];
+                        string newStatus = string.Join(" ", parts.Skip(2)).Trim('\"', '\'');
                         bool updated = db.UpdateStatus(appId, newStatus);
                         Console.WriteLine(updated ? $"Updated application #{appId} status to '{newStatus}'." : $"Application #{appId} not found.");
                     }
                     else
                     {
-                        Console.WriteLine("Usage: /status <id> <Applied|Sent|Interviewing|Rejected>");
+                        Console.WriteLine("Usage: /status <id> <Applied|Sent|Interviewing|Rejected|Rejected/don't reach>");
                     }
                     continue;
                 }
@@ -666,7 +666,7 @@ Slash Commands:
   /profile                          - Show active profile JSON, version, and watched folder status
   /scan                             - Re-check latest profile JSON (or re-scan Master CV & templates)
   /list                             - List all applications stored in SQLite database
-  /status <id> <new_status>         - Update application status (Applied, Sent, Interviewing, Rejected)
+  /status <id> <new_status>         - Update status (Applied, Sent, Interviewing, Rejected, Rejected/don't reach)
   /jd <file_path_or_text>           - Process a job description file or raw JD text
   /clear                            - Clear Gemini conversation history
 
@@ -716,6 +716,7 @@ REST API (Chrome Extension Integration):
                 errorCode = result.ErrorCode ?? "PROCESSING_ERROR",
                 error = result.ErrorMessage ?? "Job processing failed.",
                 isDuplicate = result.IsDuplicate,
+                isClosed = result.IsClosed,
                 existingRecordId = result.ExistingRecordId,
                 company = string.IsNullOrWhiteSpace(result.Company) ? null : result.Company,
                 position = string.IsNullOrWhiteSpace(result.Position) ? null : result.Position,
@@ -730,7 +731,8 @@ REST API (Chrome Extension Integration):
                 return Results.Conflict(payload);
             }
 
-            if ((result.RestrictionViolations != null && result.RestrictionViolations.Any())
+            if (result.IsClosed
+                || (result.RestrictionViolations != null && result.RestrictionViolations.Any())
                 || (result.MissingRequirements != null && result.MissingRequirements.Any()))
             {
                 return Results.UnprocessableEntity(payload);

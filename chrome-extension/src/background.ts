@@ -1,5 +1,6 @@
 // Background Service Worker for Job Hunting Agent Extension
-import { PostJobResponse, StoredCaptureError } from "./types";
+import { buildClosedJobErrorMessage } from "./closedJob";
+import { ExtractedPageJd, PostJobResponse, StoredCaptureError } from "./types";
 
 const API_BASE = "http://localhost:5005";
 const MENU_CAPTURE_ID = "capture-job-description";
@@ -56,6 +57,13 @@ function buildErrorNotification(data: PostJobResponse, httpStatus: number): { ti
   const missingReqs = data.missingRequirements ?? [];
   const missingFields = data.missingFields ?? [];
 
+  if (data.errorCode === "COMPANY_REJECTED_DO_NOT_REACH") {
+    return {
+      title: "Blocked — Rejected/don't reach",
+      message: data.error || `Company '${data.company || ""}' is marked as 'Rejected/don't reach'.`,
+    };
+  }
+
   if (violations.length > 0 && missingReqs.length > 0) {
     const vText = violations.map((v) => `${v.rule || v.category}: ${v.detail}`).join("; ");
     const mText = missingReqs.map((m) => m.item).join(", ");
@@ -81,6 +89,13 @@ function buildErrorNotification(data: PostJobResponse, httpStatus: number): { ti
     };
   }
 
+  if (data.isClosed || data.errorCode === "JOB_CLOSED") {
+    return {
+      title: "Job Closed — Not Accepting Applications",
+      message: data.error || "This job posting is no longer accepting applications.",
+    };
+  }
+
   if (data.isDuplicate) {
     return {
       title: "Duplicate Application",
@@ -103,7 +118,7 @@ function buildErrorNotification(data: PostJobResponse, httpStatus: number): { ti
 
 async function handleCaptureFromTab(tabId: number) {
   try {
-    let response: { text?: string; url?: string } | undefined;
+    let response: ExtractedPageJd | undefined;
     try {
       response = await chrome.tabs.sendMessage(tabId, { action: "EXTRACT_JD" });
     } catch {
@@ -112,6 +127,22 @@ async function handleCaptureFromTab(tabId: number) {
         files: ["content.js"],
       });
       response = await chrome.tabs.sendMessage(tabId, { action: "EXTRACT_JD" });
+    }
+
+    if (response?.isClosed) {
+      const closedMessage = buildClosedJobErrorMessage(response.closedReason);
+      const err: StoredCaptureError = {
+        errorCode: "JOB_CLOSED",
+        error: closedMessage,
+        company: response.companyHint,
+        position: response.positionHint,
+        location: response.locationHint,
+        isClosed: true,
+        timestamp: new Date().toISOString(),
+      };
+      await chrome.storage.local.set({ [LAST_ERROR_STORAGE_KEY]: err });
+      showNotification("Job Closed — Not Accepting Applications", closedMessage);
+      return;
     }
 
     if (!response || !response.text) {
@@ -149,12 +180,13 @@ async function handleCaptureFromTab(tabId: number) {
     } else {
       const storedError: StoredCaptureError = {
         httpStatus: apiResponse.status,
-        errorCode: data.errorCode || (data.isDuplicate ? "DUPLICATE_APPLICATION" : `HTTP_${apiResponse.status}`),
+        errorCode: data.errorCode || (data.isClosed ? "JOB_CLOSED" : data.isDuplicate ? "DUPLICATE_APPLICATION" : `HTTP_${apiResponse.status}`),
         error: data.error || "Agent processing failed.",
         company: data.company,
         position: data.position,
         location: data.location,
         isDuplicate: data.isDuplicate,
+        isClosed: data.isClosed,
         existingRecordId: data.existingRecordId,
         missingFields: data.missingFields,
         restrictionViolations: data.restrictionViolations,

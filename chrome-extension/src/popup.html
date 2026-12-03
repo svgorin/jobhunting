@@ -75,7 +75,29 @@
       <table id="applicationsTable">
         <thead>
           <tr>
-            <th>Company & Position</th>
+            <th class="company-col-header">
+              <div class="th-filter-cell">
+                <span>Company & Position</span>
+                <div class="column-search-wrap">
+                  <input
+                    id="companyFilterInput"
+                    class="column-search-input"
+                    type="text"
+                    placeholder="Filter company..."
+                    autocomplete="off"
+                    spellcheck="false"
+                    aria-label="Filter applications by company"
+                  />
+                  <button
+                    id="clearCompanyFilterBtn"
+                    class="column-search-clear hidden"
+                    type="button"
+                    title="Clear company filter"
+                    aria-label="Clear company filter"
+                  >✕</button>
+                </div>
+              </div>
+            </th>
             <th>Date</th>
             <th>JD</th>
             <th>CV</th>

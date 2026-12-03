@@ -1,7 +1,33 @@
-import { AgentStatusResponse, JobApplication, JobDescriptionResponse, PostJobResponse, StoredCaptureError } from "./types";
+import { buildClosedJobErrorMessage, detectClosedJobText } from "./closedJob";
+import {
+  COMPANY_FILTER_DEBOUNCE_MS,
+  createDebouncedHandler,
+  DebouncedHandler,
+  filterApplicationsByCompany,
+} from "./filter";
+import {
+  AgentStatusResponse,
+  ExtractedPageJd,
+  JobApplication,
+  JobDescriptionResponse,
+  PostJobResponse,
+  StoredCaptureError,
+} from "./types";
 
 const API_BASE = "http://localhost:5005";
 const LAST_ERROR_STORAGE_KEY = "lastCaptureError";
+const STATUS_REJECTED_DO_NOT_REACH = "Rejected/don't reach";
+
+function isRejectedDoNotReach(status?: string | null): boolean {
+  if (!status) return false;
+  const s = status.trim().toLowerCase();
+  return (
+    s === STATUS_REJECTED_DO_NOT_REACH.toLowerCase() ||
+    s.includes("don't reach") ||
+    s.includes("dont reach") ||
+    s.includes("do not reach")
+  );
+}
 
 class PopupController {
   private statusBadge = document.getElementById("connectionStatus") as HTMLElement;
@@ -10,6 +36,8 @@ class PopupController {
   private togglePasteBtn = document.getElementById("togglePasteBtn") as HTMLButtonElement;
   private refreshBtn = document.getElementById("refreshBtn") as HTMLButtonElement;
   private tableBody = document.getElementById("tableBody") as HTMLTableSectionElement;
+  private companyFilterInput = document.getElementById("companyFilterInput") as HTMLInputElement;
+  private clearCompanyFilterBtn = document.getElementById("clearCompanyFilterBtn") as HTMLButtonElement;
   private summaryText = document.getElementById("summaryText") as HTMLElement;
   private toast = document.getElementById("toast") as HTMLElement;
 
@@ -39,10 +67,16 @@ class PopupController {
   private jdModalSourceLink = document.getElementById("jdModalSourceLink") as HTMLAnchorElement;
 
   private applications: JobApplication[] = [];
+  private companyFilterQuery = "";
+  private hasLoadError = false;
+  private debouncedCompanyFilter: DebouncedHandler<[string]>;
   private toastTimeout: number | null = null;
   private activeModalJdText = "";
 
   constructor() {
+    this.debouncedCompanyFilter = createDebouncedHandler((rawValue: string) => {
+      this.applyCompanyFilter(rawValue);
+    }, COMPANY_FILTER_DEBOUNCE_MS);
     this.initEventListeners();
     this.restoreLastError();
     this.loadApplications();
@@ -53,6 +87,22 @@ class PopupController {
     this.refreshBtn.addEventListener("click", () => this.loadApplications());
     this.captureBtn.addEventListener("click", () => this.captureActiveTab());
     this.dismissErrorBtn.addEventListener("click", () => this.clearErrorBanner());
+
+    this.companyFilterInput.addEventListener("input", () => {
+      const rawValue = this.companyFilterInput.value;
+      this.clearCompanyFilterBtn.classList.toggle("hidden", rawValue.length === 0);
+      this.debouncedCompanyFilter(rawValue);
+    });
+    this.companyFilterInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && (this.companyFilterInput.value.length > 0 || this.companyFilterQuery.length > 0)) {
+        e.preventDefault();
+        this.clearCompanyFilter();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        this.debouncedCompanyFilter.flush();
+      }
+    });
+    this.clearCompanyFilterBtn.addEventListener("click", () => this.clearCompanyFilter());
 
     this.togglePasteBtn.addEventListener("click", () => this.togglePastePanel());
     this.closePasteBtn.addEventListener("click", () => this.pastePanel.classList.add("hidden"));
@@ -124,6 +174,8 @@ class PopupController {
         return "Workplace Language";
       case "legal_non_compete":
         return "Legal Non-Compete";
+      case "company_do_not_reach":
+        return "Rejected/don't reach";
       default:
         return category.replace(/_/g, " ");
     }
@@ -138,7 +190,10 @@ class PopupController {
     let title = "Agent Error";
     let severityClass = "";
 
-    if (violations.length > 0 && missingReqs.length > 0) {
+    if (err.errorCode === "COMPANY_REJECTED_DO_NOT_REACH") {
+      icon = "🚫";
+      title = "Blocked: Company Marked 'Rejected/don't reach'";
+    } else if (violations.length > 0 && missingReqs.length > 0) {
       icon = "🚫";
       title = "Rejected: Restriction Violation & Missing Skills";
     } else if (violations.length > 0) {
@@ -148,6 +203,9 @@ class PopupController {
       icon = "⚠️";
       title = "Rejected: Missing Required Skills / Requirements";
       severityClass = "severity-warning";
+    } else if (err.isClosed || err.errorCode === "JOB_CLOSED") {
+      icon = "⛔";
+      title = "Rejected: Job No Longer Accepting Applications";
     } else if (err.isDuplicate || err.errorCode === "DUPLICATE_APPLICATION") {
       icon = "🔁";
       title = "Duplicate Job Application";
@@ -287,9 +345,11 @@ class PopupController {
       }
 
       this.applications = await res.json();
+      this.hasLoadError = false;
       this.renderTable();
       await this.checkHealth();
     } catch (err: any) {
+      this.hasLoadError = true;
       this.renderError(
         `Could not connect to Agent at http://localhost:5005. Is JobHuntingAgent running? (${err?.message || "Connection error"})`
       );
@@ -299,6 +359,24 @@ class PopupController {
     } finally {
       this.refreshBtn.disabled = false;
     }
+  }
+
+  private applyCompanyFilter(rawValue: string): void {
+    this.companyFilterQuery = rawValue.trim();
+    if (!this.hasLoadError) {
+      this.renderTable();
+    }
+  }
+
+  private clearCompanyFilter(): void {
+    this.debouncedCompanyFilter.cancel();
+    this.companyFilterInput.value = "";
+    this.clearCompanyFilterBtn.classList.add("hidden");
+    this.companyFilterQuery = "";
+    if (!this.hasLoadError) {
+      this.renderTable();
+    }
+    this.companyFilterInput.focus();
   }
 
   private renderTable(): void {
@@ -313,10 +391,34 @@ class PopupController {
       return;
     }
 
-    this.summaryText.textContent = `${this.applications.length} application${this.applications.length > 1 ? "s" : ""}`;
+    const filteredApplications = filterApplicationsByCompany(this.applications, this.companyFilterQuery);
+    const totalCount = this.applications.length;
+    const totalLabel = `${totalCount} application${totalCount === 1 ? "" : "s"}`;
+    this.summaryText.textContent = this.companyFilterQuery
+      ? `Showing ${filteredApplications.length} of ${totalLabel}`
+      : totalLabel;
     this.tableBody.innerHTML = "";
 
-    for (const app of this.applications) {
+    if (filteredApplications.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 6;
+      td.className = "placeholder-row";
+      td.innerHTML = `No applications matching company "<strong>${this.escapeHtml(this.companyFilterQuery)}</strong>".`;
+
+      const clearBtn = document.createElement("button");
+      clearBtn.type = "button";
+      clearBtn.className = "filter-empty-clear-btn";
+      clearBtn.textContent = "Clear filter";
+      clearBtn.addEventListener("click", () => this.clearCompanyFilter());
+      td.appendChild(clearBtn);
+
+      tr.appendChild(td);
+      this.tableBody.appendChild(tr);
+      return;
+    }
+
+    for (const app of filteredApplications) {
       const tr = document.createElement("tr");
 
       // Company & Position
@@ -392,23 +494,9 @@ class PopupController {
         tdCl.innerHTML = '<span class="date-text">-</span>';
       }
 
-      // Status / Mark as Sent Button
+      // Status / Actions (Mark as Sent, Rejected/don't reach)
       const tdStatus = document.createElement("td");
-      const isSent = app.status?.toLowerCase() === "sent" || !!app.submissionDateTime;
-
-      if (isSent) {
-        const dateStr = app.submissionDateTime ? app.submissionDateTime.substring(0, 16) : "Sent";
-        tdStatus.innerHTML = `
-          <span class="sent-tag">✓ Sent</span>
-          <div class="sent-sub">${this.escapeHtml(dateStr)}</div>
-        `;
-      } else {
-        const btnSent = document.createElement("button");
-        btnSent.className = "btn btn-sm btn-sent";
-        btnSent.textContent = "Mark as Sent";
-        btnSent.addEventListener("click", () => this.markAsSent(app.id, btnSent, tdStatus));
-        tdStatus.appendChild(btnSent);
-      }
+      this.renderStatusCell(app, tdStatus, tr);
 
       tr.appendChild(tdCompany);
       tr.appendChild(tdDate);
@@ -480,14 +568,66 @@ class PopupController {
     }
   }
 
-  private async markAsSent(appId: number, button: HTMLButtonElement, container: HTMLElement): Promise<void> {
+  private renderStatusCell(app: JobApplication, container: HTMLElement, row: HTMLTableRowElement): void {
+    container.innerHTML = "";
+    const statusWrap = document.createElement("div");
+    statusWrap.className = "status-cell";
+
+    if (isRejectedDoNotReach(app.status)) {
+      row.classList.add("row-blocked");
+      const tag = document.createElement("span");
+      tag.className = "rejected-dnr-tag";
+      tag.title = "Future CV generation for this company is blocked";
+      tag.textContent = "🚫 Rejected/don't reach";
+      statusWrap.appendChild(tag);
+      container.appendChild(statusWrap);
+      return;
+    }
+
+    row.classList.remove("row-blocked");
+    const isSent = app.status?.toLowerCase() === "sent" || !!app.submissionDateTime;
+
+    if (isSent) {
+      const sentInfo = document.createElement("div");
+      const dateStr = app.submissionDateTime ? app.submissionDateTime.substring(0, 16) : "Sent";
+      sentInfo.innerHTML = `
+        <span class="sent-tag">✓ Sent</span>
+        <div class="sent-sub">${this.escapeHtml(dateStr)}</div>
+      `;
+      statusWrap.appendChild(sentInfo);
+    } else {
+      const btnSent = document.createElement("button");
+      btnSent.type = "button";
+      btnSent.className = "btn btn-sm btn-sent";
+      btnSent.textContent = "Mark as Sent";
+      btnSent.addEventListener("click", () => this.markAsSent(app, btnSent, container, row));
+      statusWrap.appendChild(btnSent);
+    }
+
+    const btnRejectDnr = document.createElement("button");
+    btnRejectDnr.type = "button";
+    btnRejectDnr.className = "btn btn-sm btn-reject-dnr";
+    btnRejectDnr.title = `Mark ${app.company} as '${STATUS_REJECTED_DO_NOT_REACH}' to block future CV generation`;
+    btnRejectDnr.textContent = "🚫 Rejected/don't reach";
+    btnRejectDnr.addEventListener("click", () => this.markAsRejectedDoNotReach(app, btnRejectDnr, container, row));
+    statusWrap.appendChild(btnRejectDnr);
+
+    container.appendChild(statusWrap);
+  }
+
+  private async markAsSent(
+    app: JobApplication,
+    button: HTMLButtonElement,
+    container: HTMLElement,
+    row: HTMLTableRowElement
+  ): Promise<void> {
     button.disabled = true;
     button.textContent = "Saving...";
 
     try {
       const nowStr = new Date().toISOString().replace("T", " ").substring(0, 19);
       const res = await fetch(
-        `${API_BASE}/api/applications/${appId}/status?status=Sent&submissionDate=${encodeURIComponent(nowStr)}`,
+        `${API_BASE}/api/applications/${app.id}/status?status=Sent&submissionDate=${encodeURIComponent(nowStr)}`,
         { method: "PATCH" }
       );
 
@@ -496,17 +636,10 @@ class PopupController {
         throw new Error(errData.error || `HTTP ${res.status}`);
       }
 
+      app.status = "Sent";
+      app.submissionDateTime = nowStr;
+      this.renderStatusCell(app, container, row);
       this.showToast("Marked application as Sent!", "success");
-      container.innerHTML = `
-        <span class="sent-tag">✓ Sent</span>
-        <div class="sent-sub">${nowStr.substring(0, 16)}</div>
-      `;
-
-      const item = this.applications.find((a) => a.id === appId);
-      if (item) {
-        item.status = "Sent";
-        item.submissionDateTime = nowStr;
-      }
     } catch (err: any) {
       button.disabled = false;
       button.textContent = "Mark as Sent";
@@ -514,7 +647,43 @@ class PopupController {
       this.showToast(`Failed to update status: ${message}`, "error");
       this.showErrorBanner({
         errorCode: "STATUS_UPDATE_FAILED",
-        error: `Failed to update status for application #${appId}: ${message}`,
+        error: `Failed to update status for application #${app.id}: ${message}`,
+        timestamp: new Date().toISOString(),
+      });
+    }
+  }
+
+  private async markAsRejectedDoNotReach(
+    app: JobApplication,
+    button: HTMLButtonElement,
+    container: HTMLElement,
+    row: HTMLTableRowElement
+  ): Promise<void> {
+    button.disabled = true;
+    button.textContent = "Saving...";
+
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/applications/${app.id}/status?status=${encodeURIComponent(STATUS_REJECTED_DO_NOT_REACH)}`,
+        { method: "PATCH" }
+      );
+
+      if (!res.ok) {
+        const errData = await this.parseApiResponse(res);
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+
+      app.status = STATUS_REJECTED_DO_NOT_REACH;
+      this.renderStatusCell(app, container, row);
+      this.showToast(`Marked ${app.company} as "${STATUS_REJECTED_DO_NOT_REACH}". Future CVs for this company will be blocked.`, "info");
+    } catch (err: any) {
+      button.disabled = false;
+      button.textContent = "🚫 Rejected/don't reach";
+      const message = err?.message || "Unknown error";
+      this.showToast(`Failed to update status: ${message}`, "error");
+      this.showErrorBanner({
+        errorCode: "STATUS_UPDATE_FAILED",
+        error: `Failed to mark application #${app.id} as "${STATUS_REJECTED_DO_NOT_REACH}": ${message}`,
         timestamp: new Date().toISOString(),
       });
     }
@@ -548,6 +717,12 @@ class PopupController {
     if (text.length < 30) {
       this.showToast("Please paste a full job description (at least 30 characters).", "error");
       this.pasteJdInput.focus();
+      return;
+    }
+
+    const closedMatch = detectClosedJobText(text);
+    if (closedMatch) {
+      await this.reportClosedJobBlocker(closedMatch);
       return;
     }
 
@@ -595,12 +770,13 @@ class PopupController {
 
       const storedErr: StoredCaptureError = {
         httpStatus: res.status,
-        errorCode: data.errorCode || (data.isDuplicate ? "DUPLICATE_APPLICATION" : `HTTP_${res.status}`),
+        errorCode: data.errorCode || (data.isClosed ? "JOB_CLOSED" : data.isDuplicate ? "DUPLICATE_APPLICATION" : `HTTP_${res.status}`),
         error: data.error || (data.isDuplicate ? "Duplicate application detected!" : "Agent processing failed."),
         company: data.company,
         position: data.position,
         location: data.location,
         isDuplicate: data.isDuplicate,
+        isClosed: data.isClosed,
         existingRecordId: data.existingRecordId,
         missingFields: data.missingFields,
         restrictionViolations: data.restrictionViolations,
@@ -637,6 +813,29 @@ class PopupController {
     }
   }
 
+  private async reportClosedJobBlocker(
+    closedReason?: string | null,
+    meta?: { company?: string; position?: string; location?: string }
+  ): Promise<void> {
+    const message = buildClosedJobErrorMessage(closedReason);
+    const storedErr: StoredCaptureError = {
+      errorCode: "JOB_CLOSED",
+      error: message,
+      company: meta?.company,
+      position: meta?.position,
+      location: meta?.location,
+      isClosed: true,
+      timestamp: new Date().toISOString(),
+    };
+    try {
+      await chrome.storage.local.set({ [LAST_ERROR_STORAGE_KEY]: storedErr });
+    } catch {
+      // ignore
+    }
+    this.showErrorBanner(storedErr);
+    this.showToast(message, "error");
+  }
+
   private async captureActiveTab(): Promise<void> {
     this.captureBtn.disabled = true;
     this.submitPasteBtn.disabled = true;
@@ -648,7 +847,7 @@ class PopupController {
         throw new Error("No active browser tab found.");
       }
 
-      let response: { text: string; url: string; title: string };
+      let response: ExtractedPageJd;
       try {
         response = await chrome.tabs.sendMessage(tab.id, { action: "EXTRACT_JD" });
       } catch {
@@ -657,6 +856,15 @@ class PopupController {
           files: ["content.js"],
         });
         response = await chrome.tabs.sendMessage(tab.id, { action: "EXTRACT_JD" });
+      }
+
+      if (response?.isClosed) {
+        await this.reportClosedJobBlocker(response.closedReason, {
+          company: response.companyHint,
+          position: response.positionHint,
+          location: response.locationHint,
+        });
+        return;
       }
 
       if (!response || !response.text || response.text.trim().length < 50) {

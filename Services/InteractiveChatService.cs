@@ -269,7 +269,7 @@ Active Candidate Profile JSON (Single Source of Truth):
                                     ["status"] = new Schema
                                     {
                                         Type = Google.GenAI.Types.Type.String,
-                                        Description = "New status such as Applied, Sent, Interviewing, or Rejected."
+                                        Description = "New status such as Applied, Sent, Interviewing, Rejected, or Rejected/don't reach (blocks future CV generation for this company)."
                                     }
                                 },
                                 Required = new List<string> { "id", "status" }

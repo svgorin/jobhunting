@@ -1,14 +1,8 @@
 // Content script to extract focused job posting content (Position Title, Company, Location, and Job Description body)
 // while stripping webpage chrome, navigation, sidebars, similar jobs, and promotional noise.
 
-interface ExtractedPageJd {
-  text: string;
-  url: string;
-  title: string;
-  positionHint?: string;
-  companyHint?: string;
-  locationHint?: string;
-}
+import { detectClosedJobInDocument, detectClosedJobText } from "./closedJob";
+import { ExtractedPageJd } from "./types";
 
 interface JsonLdJobPosting {
   title?: string;
@@ -210,21 +204,33 @@ function formatFocusedJd(
     : body;
 }
 
+function buildExtractedResult(
+  text: string,
+  meta: { position?: string; company?: string; location?: string },
+  domClosedReason: string | null
+): ExtractedPageJd {
+  const closedReason = domClosedReason ?? detectClosedJobText(text) ?? undefined;
+  return {
+    text,
+    url: window.location.href,
+    title: document.title,
+    positionHint: meta.position,
+    companyHint: meta.company,
+    locationHint: meta.location,
+    isClosed: Boolean(closedReason),
+    closedReason,
+  };
+}
+
 function extractPageContent(): ExtractedPageJd {
   const jsonLd = extractFromJsonLd();
   const meta = extractMetadataHints(jsonLd);
+  const domClosedReason = detectClosedJobInDocument(document);
 
   // 1. If user explicitly selected text, use selection + missing title/company headers
   const selection = window.getSelection()?.toString().trim();
   if (selection && selection.length > 40) {
-    return {
-      text: formatFocusedJd(normalizeWhitespace(selection), meta),
-      url: window.location.href,
-      title: document.title,
-      positionHint: meta.position,
-      companyHint: meta.company,
-      locationHint: meta.location,
-    };
+    return buildExtractedResult(formatFocusedJd(normalizeWhitespace(selection), meta), meta, domClosedReason);
   }
 
   // 2. Targeted job-description-only DOM containers (LinkedIn, Indeed, Greenhouse, Lever, Ashby, Workday, etc.)
@@ -250,28 +256,14 @@ function extractPageContent(): ExtractedPageJd {
     if (el) {
       const cleanedBody = extractCleanTextFromElement(el);
       if (cleanedBody.length > 100) {
-        return {
-          text: formatFocusedJd(cleanedBody, meta),
-          url: window.location.href,
-          title: document.title,
-          positionHint: meta.position,
-          companyHint: meta.company,
-          locationHint: meta.location,
-        };
+        return buildExtractedResult(formatFocusedJd(cleanedBody, meta), meta, domClosedReason);
       }
     }
   }
 
   // 3. Schema.org JSON-LD JobPosting description (very clean when available)
   if (jsonLd?.description && jsonLd.description.length > 100) {
-    return {
-      text: formatFocusedJd(jsonLd.description, meta),
-      url: window.location.href,
-      title: document.title,
-      positionHint: meta.position,
-      companyHint: meta.company,
-      locationHint: meta.location,
-    };
+    return buildExtractedResult(formatFocusedJd(jsonLd.description, meta), meta, domClosedReason);
   }
 
   // 4. Generic semantic containers with noise elements stripped
@@ -281,28 +273,14 @@ function extractPageContent(): ExtractedPageJd {
     if (el) {
       const cleanedBody = extractCleanTextFromElement(el);
       if (cleanedBody.length > 100) {
-        return {
-          text: formatFocusedJd(cleanedBody, meta),
-          url: window.location.href,
-          title: document.title,
-          positionHint: meta.position,
-          companyHint: meta.company,
-          locationHint: meta.location,
-        };
+        return buildExtractedResult(formatFocusedJd(cleanedBody, meta), meta, domClosedReason);
       }
     }
   }
 
   // 5. Last-resort fallback: cleaned document.body (still strips nav/footer/aside/scripts/buttons)
   const cleanedBody = extractCleanTextFromElement(document.body);
-  return {
-    text: formatFocusedJd(cleanedBody, meta),
-    url: window.location.href,
-    title: document.title,
-    positionHint: meta.position,
-    companyHint: meta.company,
-    locationHint: meta.location,
-  };
+  return buildExtractedResult(formatFocusedJd(cleanedBody, meta), meta, domClosedReason);
 }
 
 // Listen for messages from background script or popup

@@ -1,3 +1,14 @@
+export interface ExtractedPageJd {
+  text: string;
+  url: string;
+  title: string;
+  positionHint?: string;
+  companyHint?: string;
+  locationHint?: string;
+  isClosed?: boolean;
+  closedReason?: string;
+}
+
 export interface JobApplication {
   id: number;
   jobHash: string;
@@ -73,6 +84,7 @@ export interface PostJobResponse {
   status?: string;
   submissionDateTime?: string;
   isDuplicate?: boolean;
+  isClosed?: boolean;
   existingRecordId?: number | null;
   missingFields?: string[] | null;
   restrictionViolations?: RestrictionViolation[] | null;
@@ -99,6 +111,7 @@ export interface StoredCaptureError {
   position?: string | null;
   location?: string | null;
   isDuplicate?: boolean;
+  isClosed?: boolean;
   existingRecordId?: number | null;
   missingFields?: string[] | null;
   restrictionViolations?: RestrictionViolation[] | null;
