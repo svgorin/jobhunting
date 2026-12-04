@@ -114,6 +114,32 @@ namespace JobHuntingAgent.Database
                     CoverLetterTemplatePath TEXT,
                     LastUpdated TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS ProcessingMetrics (
+                    Id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ApplicationId INTEGER,
+                    Timestamp TEXT NOT NULL,
+                    Source TEXT,
+                    Company TEXT,
+                    Position TEXT,
+                    Success INTEGER NOT NULL,
+                    ErrorCode TEXT,
+                    ModelName TEXT,
+                    InputChars INTEGER NOT NULL DEFAULT 0,
+                    ExtractMs INTEGER NOT NULL DEFAULT 0,
+                    ValidateMs INTEGER NOT NULL DEFAULT 0,
+                    TailorMs INTEGER NOT NULL DEFAULT 0,
+                    RenderAndSaveMs INTEGER NOT NULL DEFAULT 0,
+                    TotalMs INTEGER NOT NULL DEFAULT 0,
+                    JdRawBytes INTEGER NOT NULL DEFAULT 0,
+                    JdCompressedBytes INTEGER NOT NULL DEFAULT 0,
+                    CvRawBytes INTEGER NOT NULL DEFAULT 0,
+                    CvCompressedBytes INTEGER NOT NULL DEFAULT 0,
+                    CoverLetterRawBytes INTEGER NOT NULL DEFAULT 0,
+                    CoverLetterCompressedBytes INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_metrics_timestamp ON ProcessingMetrics(Timestamp);
             ";
 
             using var cmd = new SqliteCommand(createTablesSql, connection);
@@ -573,6 +599,149 @@ namespace JobHuntingAgent.Database
             cmd.Parameters.AddWithValue("@Id", id);
             int rows = cmd.ExecuteNonQuery();
             return rows > 0 ? existing : null;
+        }
+
+        public void SaveMetric(ProcessingMetricRecord metric)
+        {
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            string sql = @"
+                INSERT INTO ProcessingMetrics (
+                    ApplicationId, Timestamp, Source, Company, Position, Success, ErrorCode, ModelName,
+                    InputChars, ExtractMs, ValidateMs, TailorMs, RenderAndSaveMs, TotalMs,
+                    JdRawBytes, JdCompressedBytes, CvRawBytes, CvCompressedBytes, CoverLetterRawBytes, CoverLetterCompressedBytes
+                ) VALUES (
+                    @ApplicationId, @Timestamp, @Source, @Company, @Position, @Success, @ErrorCode, @ModelName,
+                    @InputChars, @ExtractMs, @ValidateMs, @TailorMs, @RenderAndSaveMs, @TotalMs,
+                    @JdRawBytes, @JdCompressedBytes, @CvRawBytes, @CvCompressedBytes, @CoverLetterRawBytes, @CoverLetterCompressedBytes
+                );";
+
+            using var cmd = new SqliteCommand(sql, connection);
+            cmd.Parameters.AddWithValue("@ApplicationId", (object?)metric.ApplicationId ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@Timestamp", string.IsNullOrWhiteSpace(metric.Timestamp) ? DateTime.UtcNow.ToString("o") : metric.Timestamp);
+            cmd.Parameters.AddWithValue("@Source", (object?)metric.Source ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@Company", (object?)metric.Company ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@Position", (object?)metric.Position ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@Success", metric.Success ? 1 : 0);
+            cmd.Parameters.AddWithValue("@ErrorCode", (object?)metric.ErrorCode ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@ModelName", (object?)metric.ModelName ?? DBNull.Value);
+            cmd.Parameters.AddWithValue("@InputChars", metric.InputChars);
+            cmd.Parameters.AddWithValue("@ExtractMs", metric.ExtractMs);
+            cmd.Parameters.AddWithValue("@ValidateMs", metric.ValidateMs);
+            cmd.Parameters.AddWithValue("@TailorMs", metric.TailorMs);
+            cmd.Parameters.AddWithValue("@RenderAndSaveMs", metric.RenderAndSaveMs);
+            cmd.Parameters.AddWithValue("@TotalMs", metric.TotalMs);
+            cmd.Parameters.AddWithValue("@JdRawBytes", metric.JdRawBytes);
+            cmd.Parameters.AddWithValue("@JdCompressedBytes", metric.JdCompressedBytes);
+            cmd.Parameters.AddWithValue("@CvRawBytes", metric.CvRawBytes);
+            cmd.Parameters.AddWithValue("@CvCompressedBytes", metric.CvCompressedBytes);
+            cmd.Parameters.AddWithValue("@CoverLetterRawBytes", metric.CoverLetterRawBytes);
+            cmd.Parameters.AddWithValue("@CoverLetterCompressedBytes", metric.CoverLetterCompressedBytes);
+
+            cmd.ExecuteNonQuery();
+        }
+
+        public List<ProcessingMetricRecord> GetMetrics(int limit = 50)
+        {
+            var list = new List<ProcessingMetricRecord>();
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            string query = @"
+                SELECT Id, ApplicationId, Timestamp, Source, Company, Position, Success, ErrorCode, ModelName,
+                       InputChars, ExtractMs, ValidateMs, TailorMs, RenderAndSaveMs, TotalMs,
+                       JdRawBytes, JdCompressedBytes, CvRawBytes, CvCompressedBytes, CoverLetterRawBytes, CoverLetterCompressedBytes
+                FROM ProcessingMetrics
+                ORDER BY Id DESC
+                LIMIT @Limit";
+
+            using var cmd = new SqliteCommand(query, connection);
+            cmd.Parameters.AddWithValue("@Limit", Math.Clamp(limit, 1, 500));
+
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                list.Add(new ProcessingMetricRecord
+                {
+                    Id = reader.GetInt32(0),
+                    ApplicationId = reader.IsDBNull(1) ? null : reader.GetInt32(1),
+                    Timestamp = reader.GetString(2),
+                    Source = reader.IsDBNull(3) ? null : reader.GetString(3),
+                    Company = reader.IsDBNull(4) ? null : reader.GetString(4),
+                    Position = reader.IsDBNull(5) ? null : reader.GetString(5),
+                    Success = reader.GetInt32(6) != 0,
+                    ErrorCode = reader.IsDBNull(7) ? null : reader.GetString(7),
+                    ModelName = reader.IsDBNull(8) ? null : reader.GetString(8),
+                    InputChars = reader.GetInt32(9),
+                    ExtractMs = reader.GetInt64(10),
+                    ValidateMs = reader.GetInt64(11),
+                    TailorMs = reader.GetInt64(12),
+                    RenderAndSaveMs = reader.GetInt64(13),
+                    TotalMs = reader.GetInt64(14),
+                    JdRawBytes = reader.GetInt32(15),
+                    JdCompressedBytes = reader.GetInt32(16),
+                    CvRawBytes = reader.GetInt32(17),
+                    CvCompressedBytes = reader.GetInt32(18),
+                    CoverLetterRawBytes = reader.GetInt32(19),
+                    CoverLetterCompressedBytes = reader.GetInt32(20)
+                });
+            }
+
+            return list;
+        }
+
+        public ProcessingMetricsSummary GetMetricsSummary()
+        {
+            var summary = new ProcessingMetricsSummary();
+            using var connection = new SqliteConnection(_connectionString);
+            connection.Open();
+
+            string aggSql = @"
+                SELECT COUNT(*),
+                       COALESCE(SUM(CASE WHEN Success = 1 THEN 1 ELSE 0 END), 0),
+                       COALESCE(SUM(CASE WHEN Success = 0 THEN 1 ELSE 0 END), 0),
+                       COALESCE(AVG(TotalMs), 0),
+                       COALESCE(AVG(ExtractMs), 0),
+                       COALESCE(AVG(ValidateMs), 0),
+                       COALESCE(AVG(TailorMs), 0),
+                       COALESCE(AVG(RenderAndSaveMs), 0),
+                       COALESCE(MAX(TotalMs), 0)
+                FROM ProcessingMetrics";
+
+            using (var cmd = new SqliteCommand(aggSql, connection))
+            using (var reader = cmd.ExecuteReader())
+            {
+                if (reader.Read())
+                {
+                    summary.TotalRuns = reader.GetInt32(0);
+                    summary.SuccessCount = reader.GetInt32(1);
+                    summary.RejectedOrFailedCount = reader.GetInt32(2);
+                    summary.AvgTotalMs = Math.Round(reader.GetDouble(3), 1);
+                    summary.AvgExtractMs = Math.Round(reader.GetDouble(4), 1);
+                    summary.AvgValidateMs = Math.Round(reader.GetDouble(5), 1);
+                    summary.AvgTailorMs = Math.Round(reader.GetDouble(6), 1);
+                    summary.AvgRenderAndSaveMs = Math.Round(reader.GetDouble(7), 1);
+                    summary.MaxTotalMs = reader.GetInt64(8);
+                }
+            }
+
+            string errSql = @"
+                SELECT COALESCE(ErrorCode, 'UNKNOWN'), COUNT(*)
+                FROM ProcessingMetrics
+                WHERE Success = 0
+                GROUP BY COALESCE(ErrorCode, 'UNKNOWN')";
+
+            using (var cmd = new SqliteCommand(errSql, connection))
+            using (var reader = cmd.ExecuteReader())
+            {
+                while (reader.Read())
+                {
+                    summary.ErrorBreakdown[reader.GetString(0)] = reader.GetInt32(1);
+                }
+            }
+
+            return summary;
         }
 
         public void SaveLearnedProfile(string profileJson, string? masterCvPath, string? coverLetterTemplatePath)

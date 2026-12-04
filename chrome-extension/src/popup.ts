@@ -17,6 +17,8 @@ import {
 const API_BASE = "http://localhost:5005";
 const LAST_ERROR_STORAGE_KEY = "lastCaptureError";
 const STATUS_REJECTED_DO_NOT_REACH = "Rejected/don't reach";
+const TAB_EXTRACT_TIMEOUT_MS = 5000;
+const AGENT_REQUEST_TIMEOUT_MS = 90000;
 
 function isRejectedDoNotReach(status?: string | null): boolean {
   if (!status) return false;
@@ -132,16 +134,63 @@ class PopupController {
     this.jdModalCopyBtn.addEventListener("click", () => this.copyActiveJd());
   }
 
-  private showToast(message: string, type: "success" | "error" | "info" = "info"): void {
+  private showToast(message: string, type: "success" | "error" | "info" = "info", persistent = false): void {
     if (this.toastTimeout !== null) {
       window.clearTimeout(this.toastTimeout);
+      this.toastTimeout = null;
     }
     this.toast.textContent = message;
     this.toast.className = `toast ${type}`;
-    this.toastTimeout = window.setTimeout(() => {
-      this.toast.className = "toast hidden";
-      this.toastTimeout = null;
-    }, type === "error" ? 7000 : 4500);
+    if (!persistent) {
+      this.toastTimeout = window.setTimeout(() => {
+        this.toast.className = "toast hidden";
+        this.toastTimeout = null;
+      }, type === "error" ? 7000 : 4500);
+    }
+  }
+
+  private sendMessageWithTimeout<T>(tabId: number, message: unknown, timeoutMs = TAB_EXTRACT_TIMEOUT_MS): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        reject(new Error(`Page extraction timed out after ${Math.round(timeoutMs / 1000)}s.`));
+      }, timeoutMs);
+
+      chrome.tabs
+        .sendMessage(tabId, message)
+        .then((res) => {
+          window.clearTimeout(timer);
+          resolve(res as T);
+        })
+        .catch((err) => {
+          window.clearTimeout(timer);
+          reject(err);
+        });
+    });
+  }
+
+  private async fetchWithTimeout(url: string, init: RequestInit, timeoutMs = AGENT_REQUEST_TIMEOUT_MS): Promise<Response> {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } catch (err: any) {
+      if (err?.name === "AbortError") {
+        throw new Error(`Agent request timed out after ${Math.round(timeoutMs / 1000)}s. Check the agent console and try again.`);
+      }
+      throw err;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  private startProgressTicker(button: HTMLButtonElement, baseLabel: string): () => void {
+    const startedAt = Date.now();
+    button.textContent = `⏳ ${baseLabel} (0s)...`;
+    const intervalId = window.setInterval(() => {
+      const elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
+      button.textContent = `⏳ ${baseLabel} (${elapsedSec}s)...`;
+    }, 1000);
+    return () => window.clearInterval(intervalId);
   }
 
   private async restoreLastError(): Promise<void> {
@@ -784,7 +833,7 @@ class PopupController {
     const sourceUrl = this.pasteSourceInput.value.trim() || undefined;
     this.submitPasteBtn.disabled = true;
     this.captureBtn.disabled = true;
-    this.submitPasteBtn.textContent = "⏳ Processing...";
+    const stopTicker = this.startProgressTicker(this.submitPasteBtn, "Processing");
 
     try {
       const ok = await this.submitJobDescription(text, sourceUrl);
@@ -794,6 +843,7 @@ class PopupController {
         this.pastePanel.classList.add("hidden");
       }
     } finally {
+      stopTicker();
       this.submitPasteBtn.disabled = false;
       this.captureBtn.disabled = false;
       this.submitPasteBtn.textContent = "🚀 Send to Agent";
@@ -802,23 +852,30 @@ class PopupController {
 
   private async submitJobDescription(content: string, sourceUrl?: string): Promise<boolean> {
     await this.clearErrorBanner();
-    this.showToast("Brushing noise, checking restrictions & tailoring CV with Agent...", "info");
+    this.showToast("Processing JD with Agent (extracting, validating & tailoring)...", "info", true);
 
     try {
-      const res = await fetch(`${API_BASE}/api/job-description`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content,
-          sourceUrl,
-        }),
-      });
+      const res = await this.fetchWithTimeout(
+        `${API_BASE}/api/job-description`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            content,
+            sourceUrl,
+          }),
+        },
+        AGENT_REQUEST_TIMEOUT_MS
+      );
 
       const data = await this.parseApiResponse(res);
 
       if (res.ok && data.success) {
         await this.clearErrorBanner();
-        this.showToast(`Success! Tailored documents created for ${data.company} - ${data.position}`, "success");
+        const timeTag = typeof data.processingTimeMs === "number" && data.processingTimeMs > 0
+          ? ` in ${(data.processingTimeMs / 1000).toFixed(1)}s`
+          : "";
+        this.showToast(`Success${timeTag}! Tailored documents created for ${data.company} - ${data.position}`, "success");
         await this.loadApplications();
         return true;
       }
@@ -894,7 +951,8 @@ class PopupController {
   private async captureActiveTab(): Promise<void> {
     this.captureBtn.disabled = true;
     this.submitPasteBtn.disabled = true;
-    this.captureBtn.textContent = "⏳ Capturing...";
+    this.captureBtn.textContent = "⏳ Extracting page...";
+    let stopTicker: (() => void) | null = null;
 
     try {
       const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -904,13 +962,17 @@ class PopupController {
 
       let response: ExtractedPageJd;
       try {
-        response = await chrome.tabs.sendMessage(tab.id, { action: "EXTRACT_JD" });
+        response = await this.sendMessageWithTimeout<ExtractedPageJd>(tab.id, { action: "EXTRACT_JD" });
       } catch {
         await chrome.scripting.executeScript({
           target: { tabId: tab.id },
           files: ["content.js"],
         });
-        response = await chrome.tabs.sendMessage(tab.id, { action: "EXTRACT_JD" });
+        response = await this.sendMessageWithTimeout<ExtractedPageJd>(tab.id, { action: "EXTRACT_JD" });
+      }
+
+      if (response?.error) {
+        throw new Error(`Page extraction failed: ${response.error}`);
       }
 
       if (response?.isClosed) {
@@ -928,6 +990,7 @@ class PopupController {
         );
       }
 
+      stopTicker = this.startProgressTicker(this.captureBtn, "Processing");
       await this.submitJobDescription(response.text, response.url);
     } catch (err: any) {
       const message = err?.message || String(err);
@@ -939,6 +1002,7 @@ class PopupController {
       this.showErrorBanner(storedErr);
       this.showToast(message, "error");
     } finally {
+      if (stopTicker) stopTicker();
       this.captureBtn.disabled = false;
       this.submitPasteBtn.disabled = false;
       this.captureBtn.textContent = "📥 Capture Tab";

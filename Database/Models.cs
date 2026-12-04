@@ -46,4 +46,43 @@ namespace JobHuntingAgent.Database
         public string? CoverLetterTemplatePath { get; set; }
         public string LastUpdated { get; set; } = string.Empty;
     }
+
+    public class ProcessingMetricRecord
+    {
+        public int Id { get; set; }
+        public int? ApplicationId { get; set; }
+        public string Timestamp { get; set; } = string.Empty;
+        public string? Source { get; set; }
+        public string? Company { get; set; }
+        public string? Position { get; set; }
+        public bool Success { get; set; }
+        public string? ErrorCode { get; set; }
+        public string? ModelName { get; set; }
+        public int InputChars { get; set; }
+        public long ExtractMs { get; set; }
+        public long ValidateMs { get; set; }
+        public long TailorMs { get; set; }
+        public long RenderAndSaveMs { get; set; }
+        public long TotalMs { get; set; }
+        public int JdRawBytes { get; set; }
+        public int JdCompressedBytes { get; set; }
+        public int CvRawBytes { get; set; }
+        public int CvCompressedBytes { get; set; }
+        public int CoverLetterRawBytes { get; set; }
+        public int CoverLetterCompressedBytes { get; set; }
+    }
+
+    public class ProcessingMetricsSummary
+    {
+        public int TotalRuns { get; set; }
+        public int SuccessCount { get; set; }
+        public int RejectedOrFailedCount { get; set; }
+        public double AvgTotalMs { get; set; }
+        public double AvgExtractMs { get; set; }
+        public double AvgValidateMs { get; set; }
+        public double AvgTailorMs { get; set; }
+        public double AvgRenderAndSaveMs { get; set; }
+        public long MaxTotalMs { get; set; }
+        public Dictionary<string, int> ErrorBreakdown { get; set; } = new();
+    }
 }

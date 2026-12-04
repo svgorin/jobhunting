@@ -1,11 +1,13 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 using Google.GenAI;
 using Google.GenAI.Types;
@@ -60,6 +62,7 @@ namespace JobHuntingAgent.Services
         public string CoverLetterFileName { get; set; } = string.Empty;
         public string Status { get; set; } = "Applied";
         public string SubmissionDateTime { get; set; } = string.Empty;
+        public long ProcessingTimeMs { get; set; }
     }
 
     public class ExtractedJobDetails
@@ -86,6 +89,20 @@ namespace JobHuntingAgent.Services
         private readonly JobApplicationDb _db;
         private readonly WorkspaceLearner _learner;
         private readonly string _workDir;
+        private readonly Client? _geminiClient;
+
+        private static readonly TimeSpan GeminiCallTimeout = TimeSpan.FromSeconds(45);
+        private static readonly HashSet<string> ValidationProfileKeys = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "identity",
+            "languages",
+            "education",
+            "certifications_and_standards",
+            "constraints_and_preferences",
+            "verified_skills",
+            "experience_bricks",
+            "validation_protocol"
+        };
 
         private static readonly Regex[] ClosedJobPatterns = new[]
         {
@@ -122,9 +139,12 @@ namespace JobHuntingAgent.Services
             _db = db;
             _learner = learner;
             _workDir = Path.GetFullPath(workDir ?? Directory.GetCurrentDirectory());
+            _geminiClient = !string.IsNullOrWhiteSpace(config.ApiKey)
+                ? new Client(apiKey: config.ApiKey)
+                : null;
         }
 
-        public async Task<JobProcessingResult> ProcessJobFileAsync(string filePath)
+        public async Task<JobProcessingResult> ProcessJobFileAsync(string filePath, CancellationToken cancellationToken = default)
         {
             string fullPath = Path.IsPathRooted(filePath) ? filePath : Path.Combine(_workDir, filePath);
             if (!System.IO.File.Exists(fullPath))
@@ -138,11 +158,13 @@ namespace JobHuntingAgent.Services
             }
 
             string rawContent = DocumentReaders.ReadDocumentText(fullPath);
-            return await ProcessJobDescriptionAsync(rawContent, Path.GetFileName(filePath));
+            return await ProcessJobDescriptionAsync(rawContent, Path.GetFileName(filePath), cancellationToken);
         }
 
-        public async Task<JobProcessingResult> ProcessJobDescriptionAsync(string rawContent, string? sourceIdentifier = null)
+        public async Task<JobProcessingResult> ProcessJobDescriptionAsync(string rawContent, string? sourceIdentifier = null, CancellationToken cancellationToken = default)
         {
+            var totalSw = Stopwatch.StartNew();
+
             if (string.IsNullOrWhiteSpace(rawContent))
             {
                 return new JobProcessingResult
@@ -150,7 +172,8 @@ namespace JobHuntingAgent.Services
                     Success = false,
                     ErrorCode = "EMPTY_CONTENT",
                     ErrorMessage = "Job description content is empty.",
-                    MissingFields = new List<string> { "company", "position", "content" }
+                    MissingFields = new List<string> { "company", "position", "content" },
+                    ProcessingTimeMs = totalSw.ElapsedMilliseconds
                 };
             }
 
@@ -169,7 +192,7 @@ namespace JobHuntingAgent.Services
                 Console.WriteLine($"[Processor] REJECTED (JOB_CLOSED): {closedMsg}");
                 Console.ResetColor();
 
-                return new JobProcessingResult
+                var closedResult = new JobProcessingResult
                 {
                     Success = false,
                     ErrorCode = "JOB_CLOSED",
@@ -177,8 +200,11 @@ namespace JobHuntingAgent.Services
                     ErrorMessage = closedMsg,
                     Company = hint.Company ?? string.Empty,
                     Position = hint.Position ?? string.Empty,
-                    Location = hint.Location
+                    Location = hint.Location,
+                    ProcessingTimeMs = totalSw.ElapsedMilliseconds
                 };
+                TryRecordMetric(closedResult, sourceIdentifier, rawCleanedText.Length, 0, 0, 0, 0, totalSw.ElapsedMilliseconds);
+                return closedResult;
             }
 
             // Step 1: Ensure candidate profile is learned
@@ -186,7 +212,9 @@ namespace JobHuntingAgent.Services
 
             // Step 2: Extract structured fields & brush out webpage noise with Gemini
             Console.WriteLine("[Processor] Extracting job fields & brushing out page noise with Gemini...");
-            var extracted = await ExtractJobDetailsAsync(rawCleanedText);
+            var stageSw = Stopwatch.StartNew();
+            var extracted = await ExtractJobDetailsAsync(rawCleanedText, cancellationToken);
+            long extractMs = stageSw.ElapsedMilliseconds;
 
             // Step 3: Validate required fields
             var missing = new List<string>();
@@ -200,13 +228,16 @@ namespace JobHuntingAgent.Services
                 Console.WriteLine($"[Processor] Validation Error: {errMsg}");
                 Console.ResetColor();
 
-                return new JobProcessingResult
+                var missingResult = new JobProcessingResult
                 {
                     Success = false,
                     ErrorCode = "MISSING_JD_FIELDS",
                     ErrorMessage = errMsg,
-                    MissingFields = missing
+                    MissingFields = missing,
+                    ProcessingTimeMs = totalSw.ElapsedMilliseconds
                 };
+                TryRecordMetric(missingResult, sourceIdentifier, rawCleanedText.Length, extractMs, 0, 0, 0, totalSw.ElapsedMilliseconds);
+                return missingResult;
             }
 
             string company = extracted.Company!.Trim();
@@ -231,7 +262,7 @@ namespace JobHuntingAgent.Services
                 Console.WriteLine($"[Processor] Blocked (COMPANY_REJECTED_DO_NOT_REACH): {blockMsg}");
                 Console.ResetColor();
 
-                return new JobProcessingResult
+                var blockedResult = new JobProcessingResult
                 {
                     Success = false,
                     ErrorCode = "COMPANY_REJECTED_DO_NOT_REACH",
@@ -241,6 +272,7 @@ namespace JobHuntingAgent.Services
                     Position = position,
                     Location = extracted.Location,
                     Recruiter = extracted.Recruiter,
+                    ProcessingTimeMs = totalSw.ElapsedMilliseconds,
                     RestrictionViolations = new List<RestrictionViolation>
                     {
                         new RestrictionViolation
@@ -251,6 +283,8 @@ namespace JobHuntingAgent.Services
                         }
                     }
                 };
+                TryRecordMetric(blockedResult, sourceIdentifier, rawCleanedText.Length, extractMs, 0, 0, 0, totalSw.ElapsedMilliseconds);
+                return blockedResult;
             }
 
             // Step 4b: Duplicate detection
@@ -262,7 +296,7 @@ namespace JobHuntingAgent.Services
                 Console.WriteLine($"[Processor] Duplicate Blame: {dupMsg}");
                 Console.ResetColor();
 
-                return new JobProcessingResult
+                var dupResult = new JobProcessingResult
                 {
                     Success = false,
                     ErrorCode = "DUPLICATE_APPLICATION",
@@ -271,62 +305,46 @@ namespace JobHuntingAgent.Services
                     ExistingRecordId = existingRecord.Id,
                     Company = company,
                     Position = position,
-                    Location = extracted.Location
+                    Location = extracted.Location,
+                    ProcessingTimeMs = totalSw.ElapsedMilliseconds
                 };
+                TryRecordMetric(dupResult, sourceIdentifier, rawCleanedText.Length, extractMs, 0, 0, 0, totalSw.ElapsedMilliseconds);
+                return dupResult;
+            }
+
+            // Step 4c: Fast local deterministic restriction pre-check before calling Gemini validation
+            var localValidation = ValidateHeuristic(candidateProfile, extracted, cleanedText);
+            if (!localValidation.Passed && (localValidation.RestrictionViolations.Any() || localValidation.MissingRequirements.Any()))
+            {
+                var localRejected = BuildValidationRejectionResult(localValidation, company, position, extracted, extractMs, 0, totalSw.ElapsedMilliseconds);
+                TryRecordMetric(localRejected, sourceIdentifier, rawCleanedText.Length, extractMs, 0, 0, 0, totalSw.ElapsedMilliseconds);
+                return localRejected;
             }
 
             Console.WriteLine($"[Processor] Processing JD for: {company} | {position} | Location: {extracted.Location ?? "N/A"} | Recruiter: {extracted.Recruiter ?? "N/A"}");
 
             // Step 4.5: Hard Restriction & Required Skill Gap Validation Gate (per active profile JSON)
             Console.WriteLine("[Processor] Checking profile hard restrictions & required skills...");
-            var validation = await ValidateJobAgainstProfileAsync(candidateProfile, extracted, cleanedText);
+            stageSw.Restart();
+            var validation = await ValidateJobAgainstProfileAsync(candidateProfile, extracted, cleanedText, cancellationToken);
+            long validateMs = stageSw.ElapsedMilliseconds;
             bool hasViolations = validation.RestrictionViolations.Any();
             bool hasMissingReqs = validation.MissingRequirements.Any();
             if (!validation.Passed || hasViolations || hasMissingReqs)
             {
-                string errorCode = (hasViolations && hasMissingReqs)
-                    ? "PROFILE_VALIDATION_FAILED"
-                    : (hasViolations ? "RESTRICTION_VIOLATION" : "MISSING_REQUIRED_SKILLS");
-
-                var errorParts = new List<string>();
-                foreach (var v in validation.RestrictionViolations)
-                {
-                    string ruleLabel = !string.IsNullOrWhiteSpace(v.Rule) ? v.Rule : v.Category;
-                    errorParts.Add($"ERROR: Confirmed restriction violated ({ruleLabel}) — {v.Detail}");
-                }
-                foreach (var m in validation.MissingRequirements)
-                {
-                    string reqType = !string.IsNullOrWhiteSpace(m.Type) ? m.Type : "skill";
-                    errorParts.Add($"ERROR: Required {reqType} \"{m.Item}\" is required by the JD but missing in the stored profile. {m.Detail}".Trim());
-                }
-
-                string combinedError = errorParts.Any()
-                    ? string.Join(" | ", errorParts)
-                    : "Job description failed candidate profile restriction/requirement validation.";
-
-                Console.ForegroundColor = ConsoleColor.Red;
-                Console.WriteLine($"[Processor] REJECTED ({errorCode}): {combinedError}");
-                Console.ResetColor();
-
-                return new JobProcessingResult
-                {
-                    Success = false,
-                    ErrorCode = errorCode,
-                    ErrorMessage = combinedError,
-                    Company = company,
-                    Position = position,
-                    Location = extracted.Location,
-                    Recruiter = extracted.Recruiter,
-                    RestrictionViolations = hasViolations ? validation.RestrictionViolations : null,
-                    MissingRequirements = hasMissingReqs ? validation.MissingRequirements : null
-                };
+                var rejected = BuildValidationRejectionResult(validation, company, position, extracted, extractMs, validateMs, totalSw.ElapsedMilliseconds);
+                TryRecordMetric(rejected, sourceIdentifier, rawCleanedText.Length, extractMs, validateMs, 0, 0, totalSw.ElapsedMilliseconds);
+                return rejected;
             }
 
             // Step 5: Tailor CV and Cover Letter in natural manner
             Console.WriteLine("[Processor] Generating tailored CV and Cover Letter...");
-            var tailored = await TailorDocumentsAsync(candidateProfile, extracted, cleanedText);
+            stageSw.Restart();
+            var tailored = await TailorDocumentsAsync(candidateProfile, extracted, cleanedText, cancellationToken);
+            long tailorMs = stageSw.ElapsedMilliseconds;
 
             // Step 6: Create target folder: {Company}_{Position}_{date dd-mm-yyyy}
+            stageSw.Restart();
             string dateStr = DateTime.Now.ToString("dd-MM-yyyy");
             string safeCompany = SanitizeFileName(company);
             string safePosition = SanitizeFileName(position);
@@ -392,6 +410,8 @@ namespace JobHuntingAgent.Services
             };
 
             int appId = _db.SaveApplication(record);
+            long renderAndSaveMs = stageSw.ElapsedMilliseconds;
+            long totalMs = totalSw.ElapsedMilliseconds;
             int rawJdBytes = Encoding.UTF8.GetByteCount(cleanedText);
 
             Console.ForegroundColor = ConsoleColor.Green;
@@ -400,9 +420,10 @@ namespace JobHuntingAgent.Services
             Console.WriteLine($"  - JD: JobDescription.txt (DB binary: {rawJdBytes:N0} -> {record.JobDescriptionCompressedBytes:N0} bytes)");
             Console.WriteLine($"  - CV: {cvPdfName} (DB binary: {rawCvBytes.Length:N0} -> {compressedCvBytes.Length:N0} bytes)");
             Console.WriteLine($"  - Cover Letter: {coverLetterPdfName} (DB binary: {rawClBytes.Length:N0} -> {compressedClBytes.Length:N0} bytes)");
+            Console.WriteLine($"[Processor] Timing -> Extract: {extractMs / 1000.0:F2}s | Validate: {validateMs / 1000.0:F2}s | Tailor: {tailorMs / 1000.0:F2}s | PDF+DB: {renderAndSaveMs / 1000.0:F2}s | Total: {totalMs / 1000.0:F2}s");
             Console.ResetColor();
 
-            return new JobProcessingResult
+            var successResult = new JobProcessingResult
             {
                 Success = true,
                 ApplicationId = appId,
@@ -417,20 +438,221 @@ namespace JobHuntingAgent.Services
                 CvFileName = cvPdfName,
                 CoverLetterFileName = coverLetterPdfName,
                 Status = "Applied",
-                SubmissionDateTime = nowIso
+                SubmissionDateTime = nowIso,
+                ProcessingTimeMs = totalMs
+            };
+
+            TryRecordMetric(
+                successResult,
+                sourceIdentifier,
+                rawCleanedText.Length,
+                extractMs,
+                validateMs,
+                tailorMs,
+                renderAndSaveMs,
+                totalMs,
+                rawJdBytes,
+                record.JobDescriptionCompressedBytes,
+                rawCvBytes.Length,
+                compressedCvBytes.Length,
+                rawClBytes.Length,
+                compressedClBytes.Length);
+
+            return successResult;
+        }
+
+        private void TryRecordMetric(
+            JobProcessingResult result,
+            string? sourceIdentifier,
+            int inputChars,
+            long extractMs,
+            long validateMs,
+            long tailorMs,
+            long renderAndSaveMs,
+            long totalMs,
+            int jdRawBytes = 0,
+            int jdCompressedBytes = 0,
+            int cvRawBytes = 0,
+            int cvCompressedBytes = 0,
+            int clRawBytes = 0,
+            int clCompressedBytes = 0)
+        {
+            try
+            {
+                _db.SaveMetric(new ProcessingMetricRecord
+                {
+                    ApplicationId = result.Success ? result.ApplicationId : result.ExistingRecordId,
+                    Timestamp = DateTime.UtcNow.ToString("o"),
+                    Source = string.IsNullOrWhiteSpace(sourceIdentifier) ? "text" : sourceIdentifier,
+                    Company = string.IsNullOrWhiteSpace(result.Company) ? null : result.Company,
+                    Position = string.IsNullOrWhiteSpace(result.Position) ? null : result.Position,
+                    Success = result.Success,
+                    ErrorCode = result.ErrorCode,
+                    ModelName = _config.ModelName,
+                    InputChars = inputChars,
+                    ExtractMs = extractMs,
+                    ValidateMs = validateMs,
+                    TailorMs = tailorMs,
+                    RenderAndSaveMs = renderAndSaveMs,
+                    TotalMs = totalMs,
+                    JdRawBytes = jdRawBytes,
+                    JdCompressedBytes = jdCompressedBytes,
+                    CvRawBytes = cvRawBytes,
+                    CvCompressedBytes = cvCompressedBytes,
+                    CoverLetterRawBytes = clRawBytes,
+                    CoverLetterCompressedBytes = clCompressedBytes
+                });
+            }
+            catch (Exception ex)
+            {
+                Console.ForegroundColor = ConsoleColor.Yellow;
+                Console.WriteLine($"[Metrics] Warning: failed to persist metric: {ex.Message}");
+                Console.ResetColor();
+            }
+        }
+
+        private static JobProcessingResult BuildValidationRejectionResult(
+            ProfileValidationResult validation,
+            string company,
+            string position,
+            ExtractedJobDetails extracted,
+            long extractMs,
+            long validateMs,
+            long totalMs)
+        {
+            bool hasViolations = validation.RestrictionViolations.Any();
+            bool hasMissingReqs = validation.MissingRequirements.Any();
+            string errorCode = (hasViolations && hasMissingReqs)
+                ? "PROFILE_VALIDATION_FAILED"
+                : (hasViolations ? "RESTRICTION_VIOLATION" : "MISSING_REQUIRED_SKILLS");
+
+            var errorParts = new List<string>();
+            foreach (var v in validation.RestrictionViolations)
+            {
+                string ruleLabel = !string.IsNullOrWhiteSpace(v.Rule) ? v.Rule : v.Category;
+                errorParts.Add($"ERROR: Confirmed restriction violated ({ruleLabel}) — {v.Detail}");
+            }
+            foreach (var m in validation.MissingRequirements)
+            {
+                string reqType = !string.IsNullOrWhiteSpace(m.Type) ? m.Type : "skill";
+                errorParts.Add($"ERROR: Required {reqType} \"{m.Item}\" is required by the JD but missing in the stored profile. {m.Detail}".Trim());
+            }
+
+            string combinedError = errorParts.Any()
+                ? string.Join(" | ", errorParts)
+                : "Job description failed candidate profile restriction/requirement validation.";
+
+            Console.ForegroundColor = ConsoleColor.Red;
+            Console.WriteLine($"[Processor] REJECTED ({errorCode}): {combinedError}");
+            Console.WriteLine($"[Processor] Timing -> Extract: {extractMs / 1000.0:F2}s | Validate: {validateMs / 1000.0:F2}s | Total: {totalMs / 1000.0:F2}s");
+            Console.ResetColor();
+
+            return new JobProcessingResult
+            {
+                Success = false,
+                ErrorCode = errorCode,
+                ErrorMessage = combinedError,
+                Company = company,
+                Position = position,
+                Location = extracted.Location,
+                Recruiter = extracted.Recruiter,
+                RestrictionViolations = hasViolations ? validation.RestrictionViolations : null,
+                MissingRequirements = hasMissingReqs ? validation.MissingRequirements : null,
+                ProcessingTimeMs = totalMs
             };
         }
 
-        private async Task<ExtractedJobDetails> ExtractJobDetailsAsync(string jdText)
+        private async Task<string> GenerateJsonWithTimeoutAsync(
+            string prompt,
+            float temperature,
+            TimeSpan timeout,
+            CancellationToken callerCt)
         {
-            if (string.IsNullOrWhiteSpace(_config.ApiKey))
+            if (_geminiClient == null)
+                throw new InvalidOperationException("Gemini API client is not initialized.");
+
+            using var timeoutCts = new CancellationTokenSource(timeout);
+            using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(callerCt, timeoutCts.Token);
+
+            var config = new GenerateContentConfig
+            {
+                Temperature = temperature,
+                ResponseMimeType = "application/json",
+                ThinkingConfig = new ThinkingConfig { ThinkingBudget = 0 }
+            };
+
+            var response = await _geminiClient.Models.GenerateContentAsync(
+                model: _config.ModelName,
+                contents: prompt,
+                config: config,
+                cancellationToken: linkedCts.Token
+            );
+
+            return response.Text ?? string.Empty;
+        }
+
+        private static string BuildValidationProfileJson(CandidateProfile profile)
+        {
+            if (string.IsNullOrWhiteSpace(profile.RawProfileJson))
+            {
+                return JsonSerializer.Serialize(profile);
+            }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(profile.RawProfileJson);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    return profile.RawProfileJson;
+
+                using var stream = new MemoryStream();
+                using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = false }))
+                {
+                    writer.WriteStartObject();
+                    foreach (var prop in doc.RootElement.EnumerateObject())
+                    {
+                        if (ValidationProfileKeys.Contains(prop.Name))
+                        {
+                            prop.WriteTo(writer);
+                        }
+                    }
+                    writer.WriteEndObject();
+                }
+
+                return Encoding.UTF8.GetString(stream.ToArray());
+            }
+            catch
+            {
+                return BuildMinifiedProfileJson(profile);
+            }
+        }
+
+        private static string BuildMinifiedProfileJson(CandidateProfile profile)
+        {
+            if (string.IsNullOrWhiteSpace(profile.RawProfileJson))
+            {
+                return JsonSerializer.Serialize(profile);
+            }
+
+            try
+            {
+                using var doc = JsonDocument.Parse(profile.RawProfileJson);
+                return JsonSerializer.Serialize(doc.RootElement);
+            }
+            catch
+            {
+                return profile.RawProfileJson;
+            }
+        }
+
+        private async Task<ExtractedJobDetails> ExtractJobDetailsAsync(string jdText, CancellationToken cancellationToken = default)
+        {
+            if (_geminiClient == null)
             {
                 // Fallback heuristic extraction
                 return ExtractHeuristic(jdText);
             }
 
-            var client = new Client(apiKey: _config.ApiKey);
-            string inputText = jdText.Length > 25000 ? jdText.Substring(0, 25000) : jdText;
+            string inputText = jdText.Length > 15000 ? jdText.Substring(0, 15000) : jdText;
             string prompt = $@"
 You are extracting a single job posting from raw web page text.
 Be very accurate and brush out ALL web page noise.
@@ -468,20 +690,18 @@ If company or position cannot be identified from the text, set them to null.";
 
             try
             {
-                var response = await client.Models.GenerateContentAsync(
-                    model: _config.ModelName,
-                    contents: prompt,
-                    config: new GenerateContentConfig { Temperature = 0.0f }
-                );
-
-                string text = response.Text ?? "";
-                text = CleanJsonFence(text);
+                string rawText = await GenerateJsonWithTimeoutAsync(prompt, 0.0f, GeminiCallTimeout, cancellationToken);
+                string text = CleanJsonFence(rawText);
                 var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
                 var parsed = JsonSerializer.Deserialize<ExtractedJobDetails>(text, options);
                 if (parsed != null && (!string.IsNullOrEmpty(parsed.Company) || !string.IsNullOrEmpty(parsed.Position)))
                 {
                     return parsed;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -491,18 +711,15 @@ If company or position cannot be identified from the text, set them to null.";
             return ExtractHeuristic(jdText);
         }
 
-        private async Task<ProfileValidationResult> ValidateJobAgainstProfileAsync(CandidateProfile profile, ExtractedJobDetails jd, string cleanedText)
+        private async Task<ProfileValidationResult> ValidateJobAgainstProfileAsync(CandidateProfile profile, ExtractedJobDetails jd, string cleanedText, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(_config.ApiKey))
+            if (_geminiClient == null)
             {
                 return ValidateHeuristic(profile, jd, cleanedText);
             }
 
-            var client = new Client(apiKey: _config.ApiKey);
-            string profileJson = !string.IsNullOrWhiteSpace(profile.RawProfileJson)
-                ? profile.RawProfileJson
-                : JsonSerializer.Serialize(profile, new JsonSerializerOptions { WriteIndented = true });
-            string jdJson = JsonSerializer.Serialize(jd, new JsonSerializerOptions { WriteIndented = true });
+            string profileJson = BuildValidationProfileJson(profile);
+            string jdJson = JsonSerializer.Serialize(jd);
 
             string prompt = $@"
 You are a strict, deterministic Job Description compliance auditor.
@@ -555,13 +772,8 @@ Set ""passed"" to false whenever restrictionViolations OR missingRequirements is
 
             try
             {
-                var response = await client.Models.GenerateContentAsync(
-                    model: _config.ModelName,
-                    contents: prompt,
-                    config: new GenerateContentConfig { Temperature = 0.0f }
-                );
-
-                string text = CleanJsonFence(response.Text ?? "");
+                string rawText = await GenerateJsonWithTimeoutAsync(prompt, 0.0f, GeminiCallTimeout, cancellationToken);
+                string text = CleanJsonFence(rawText);
                 var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
                 var parsed = JsonSerializer.Deserialize<ProfileValidationResult>(text, options);
                 if (parsed != null)
@@ -573,6 +785,10 @@ Set ""passed"" to false whenever restrictionViolations OR missingRequirements is
                                     && parsed.MissingRequirements.Count == 0;
                     return parsed;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
@@ -637,19 +853,15 @@ Set ""passed"" to false whenever restrictionViolations OR missingRequirements is
             return result;
         }
 
-        private async Task<TailoredGenerationResponse> TailorDocumentsAsync(CandidateProfile profile, ExtractedJobDetails jd, string rawJdText)
+        private async Task<TailoredGenerationResponse> TailorDocumentsAsync(CandidateProfile profile, ExtractedJobDetails jd, string rawJdText, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(_config.ApiKey))
+            if (_geminiClient == null)
             {
                 return FallbackTailoring(profile, jd);
             }
 
-            var client = new Client(apiKey: _config.ApiKey);
-
-            string profileJson = !string.IsNullOrWhiteSpace(profile.RawProfileJson)
-                ? profile.RawProfileJson
-                : JsonSerializer.Serialize(profile, new JsonSerializerOptions { WriteIndented = true });
-            string jdJson = JsonSerializer.Serialize(jd, new JsonSerializerOptions { WriteIndented = true });
+            string profileJson = BuildMinifiedProfileJson(profile);
+            string jdJson = JsonSerializer.Serialize(jd);
 
             string prompt = $@"
 You are a document compiler, not a creative writer. You are provided with my MASTER_FACTS and a target Job Description.
@@ -737,13 +949,8 @@ Return ONLY a single valid JSON object strictly matching this schema:
 
             try
             {
-                var response = await client.Models.GenerateContentAsync(
-                    model: _config.ModelName,
-                    contents: prompt,
-                    config: new GenerateContentConfig { Temperature = 0.3f }
-                );
-
-                string text = CleanJsonFence(response.Text ?? "");
+                string rawText = await GenerateJsonWithTimeoutAsync(prompt, 0.3f, GeminiCallTimeout, cancellationToken);
+                string text = CleanJsonFence(rawText);
                 var options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
                 var result = JsonSerializer.Deserialize<TailoredGenerationResponse>(text, options);
                 if (result != null && result.Cv != null && result.CoverLetter != null)
@@ -755,6 +962,10 @@ Return ONLY a single valid JSON object strictly matching this schema:
                     }
                     return result;
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {

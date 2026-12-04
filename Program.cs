@@ -219,8 +219,33 @@ namespace JobHuntingAgent
                         });
                     }
 
-                    var result = await proc.ProcessJobDescriptionAsync(rawBody, sourceUrl);
+                    var result = await proc.ProcessJobDescriptionAsync(rawBody, sourceUrl, context.RequestAborted);
                     return BuildJobProcessingHttpResult(result);
+                }
+                catch (OperationCanceledException)
+                {
+                    if (context.RequestAborted.IsCancellationRequested)
+                    {
+                        Console.ForegroundColor = ConsoleColor.Yellow;
+                        Console.WriteLine("[API] /api/job-description request aborted by client.");
+                        Console.ResetColor();
+                        return Results.Json(new
+                        {
+                            success = false,
+                            errorCode = "REQUEST_ABORTED",
+                            error = "Request was cancelled by the client."
+                        }, statusCode: 499);
+                    }
+
+                    Console.ForegroundColor = ConsoleColor.Red;
+                    Console.WriteLine("[API Error] /api/job-description timed out waiting for Gemini.");
+                    Console.ResetColor();
+                    return Results.Json(new
+                    {
+                        success = false,
+                        errorCode = "GATEWAY_TIMEOUT",
+                        error = "Gemini processing timed out. Please retry."
+                    }, statusCode: StatusCodes.Status504GatewayTimeout);
                 }
                 catch (Exception ex)
                 {
@@ -242,9 +267,28 @@ namespace JobHuntingAgent
                 try
                 {
                     using var reader = new StreamReader(ctx.Request.Body);
-                    string text = await reader.ReadToEndAsync();
-                    var result = await proc.ProcessJobDescriptionAsync(text);
+                    string text = await reader.ReadToEndAsync(ctx.RequestAborted);
+                    var result = await proc.ProcessJobDescriptionAsync(text, null, ctx.RequestAborted);
                     return BuildJobProcessingHttpResult(result);
+                }
+                catch (OperationCanceledException)
+                {
+                    if (ctx.RequestAborted.IsCancellationRequested)
+                    {
+                        return Results.Json(new
+                        {
+                            success = false,
+                            errorCode = "REQUEST_ABORTED",
+                            error = "Request was cancelled by the client."
+                        }, statusCode: 499);
+                    }
+
+                    return Results.Json(new
+                    {
+                        success = false,
+                        errorCode = "GATEWAY_TIMEOUT",
+                        error = "Gemini processing timed out. Please retry."
+                    }, statusCode: StatusCodes.Status504GatewayTimeout);
                 }
                 catch (Exception ex)
                 {
@@ -281,6 +325,22 @@ namespace JobHuntingAgent
             app.MapGet("/api/applications", (JobApplicationDb database) =>
             {
                 return Results.Ok(database.GetApplications());
+            });
+
+            // Processing metrics & throughput summary endpoint
+            app.MapGet("/api/metrics", (HttpContext ctx, JobApplicationDb database) =>
+            {
+                int limit = 50;
+                if (int.TryParse(ctx.Request.Query["limit"].ToString(), out int parsedLimit) && parsedLimit > 0)
+                {
+                    limit = parsedLimit;
+                }
+
+                return Results.Ok(new
+                {
+                    summary = database.GetMetricsSummary(),
+                    recent = database.GetMetrics(limit)
+                });
             });
 
             // Browse or export decompressed Job Description stored as binary BLOB in SQLite
@@ -558,6 +618,30 @@ namespace JobHuntingAgent
                     continue;
                 }
 
+                if (input.Equals("/metrics", StringComparison.OrdinalIgnoreCase))
+                {
+                    var summary = db.GetMetricsSummary();
+                    var recent = db.GetMetrics(10);
+                    Console.WriteLine("\n--- Processing Metrics Summary ---");
+                    Console.WriteLine($"  Total Runs    : {summary.TotalRuns} (Success: {summary.SuccessCount}, Rejected/Failed: {summary.RejectedOrFailedCount})");
+                    Console.WriteLine($"  Avg Timings   : Total {summary.AvgTotalMs / 1000.0:F2}s | Extract {summary.AvgExtractMs / 1000.0:F2}s | Validate {summary.AvgValidateMs / 1000.0:F2}s | Tailor {summary.AvgTailorMs / 1000.0:F2}s | PDF+DB {summary.AvgRenderAndSaveMs / 1000.0:F2}s");
+                    Console.WriteLine($"  Max Total     : {summary.MaxTotalMs / 1000.0:F2}s");
+                    if (summary.ErrorBreakdown.Count > 0)
+                    {
+                        Console.WriteLine($"  Error Breakdown: {string.Join(", ", summary.ErrorBreakdown.Select(kv => $"{kv.Key}={kv.Value}"))}");
+                    }
+                    if (recent.Count > 0)
+                    {
+                        Console.WriteLine("\n  Recent Runs:");
+                        foreach (var m in recent)
+                        {
+                            string outcome = m.Success ? $"OK (#{m.ApplicationId})" : $"ERR ({m.ErrorCode ?? "FAIL"})";
+                            Console.WriteLine($"    #{m.Id} | {outcome} | {m.Company ?? "N/A"} - {m.Position ?? "N/A"} | Total: {m.TotalMs / 1000.0:F2}s (E:{m.ExtractMs / 1000.0:F1}s V:{m.ValidateMs / 1000.0:F1}s T:{m.TailorMs / 1000.0:F1}s)");
+                        }
+                    }
+                    continue;
+                }
+
                 if (input.Equals("/list", StringComparison.OrdinalIgnoreCase))
                 {
                     var apps = db.GetApplications();
@@ -711,6 +795,7 @@ Slash Commands:
   /profile                          - Show active profile JSON, version, and watched folder status
   /scan                             - Re-check latest profile JSON (or re-scan Master CV & templates)
   /list                             - List all applications stored in SQLite database
+  /metrics                          - Show processing throughput metrics & recent run timings
   /status <id> <new_status>         - Update status (Applied, Sent, Interviewing, Rejected, Rejected/don't reach)
   /delete <id>                      - Delete an application record from SQLite database
   /jd <file_path_or_text>           - Process a job description file or raw JD text
@@ -719,6 +804,7 @@ Slash Commands:
 REST API (Chrome Extension Integration):
   POST http://localhost:5005/api/job-description   - Post JD JSON { ""content"": ""..."" } or text
   GET  http://localhost:5005/api/applications      - List applications
+  GET  http://localhost:5005/api/metrics           - Throughput metrics & per-stage timings
   GET  http://localhost:5005/api/status            - Server, watcher & active profile status
 ");
         }
@@ -752,7 +838,8 @@ REST API (Chrome Extension Integration):
                     cvFileName = result.CvFileName,
                     coverLetterFileName = result.CoverLetterFileName,
                     status = result.Status,
-                    submissionDateTime = result.SubmissionDateTime
+                    submissionDateTime = result.SubmissionDateTime,
+                    processingTimeMs = result.ProcessingTimeMs
                 });
             }
 
@@ -769,7 +856,8 @@ REST API (Chrome Extension Integration):
                 location = result.Location,
                 missingFields = result.MissingFields,
                 restrictionViolations = result.RestrictionViolations,
-                missingRequirements = result.MissingRequirements
+                missingRequirements = result.MissingRequirements,
+                processingTimeMs = result.ProcessingTimeMs
             };
 
             if (result.IsDuplicate)

@@ -38,12 +38,37 @@ const NOISE_ELEMENT_SELECTORS = [
   "button",
 ];
 
+const MAX_EXTRACTED_CHARS = 18000;
+const BLOCK_TAGS = new Set([
+  "P", "DIV", "LI", "H1", "H2", "H3", "H4", "H5", "H6", "TR", "SECTION", "ARTICLE", "HEADER", "BR",
+]);
+
 function normalizeWhitespace(text: string): string {
-  return text
+  const cleaned = text
     .replace(/\r\n/g, "\n")
     .replace(/[ \t]+\n/g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+  return cleaned.length > MAX_EXTRACTED_CHARS ? cleaned.slice(0, MAX_EXTRACTED_CHARS) : cleaned;
+}
+
+function collectTextWithBlockBreaks(root: Element): string {
+  const parts: string[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  let node: Node | null = walker.currentNode;
+  while (node) {
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const tag = (node as Element).tagName;
+      if (BLOCK_TAGS.has(tag)) {
+        parts.push("\n");
+      }
+    } else if (node.nodeType === Node.TEXT_NODE) {
+      const val = node.nodeValue;
+      if (val) parts.push(val);
+    }
+    node = walker.nextNode();
+  }
+  return normalizeWhitespace(parts.join(""));
 }
 
 function htmlToPlainText(html: string): string {
@@ -52,22 +77,20 @@ function htmlToPlainText(html: string): string {
   for (const sel of NOISE_ELEMENT_SELECTORS) {
     container.querySelectorAll(sel).forEach((n) => n.remove());
   }
-  return normalizeWhitespace(container.innerText || container.textContent || "");
+  return collectTextWithBlockBreaks(container);
 }
 
 function extractCleanTextFromElement(el: Element): string {
+  // Fast non-mutating path for huge fallback containers (e.g. document.body on SPAs)
+  if (el === document.body || el.childElementCount >= 2000) {
+    return normalizeWhitespace((el as HTMLElement).innerText || el.textContent || "");
+  }
+
   const clone = el.cloneNode(true) as HTMLElement;
   for (const sel of NOISE_ELEMENT_SELECTORS) {
     clone.querySelectorAll(sel).forEach((n) => n.remove());
   }
-  // Attach temporarily off-screen if needed or use textContent/innerText
-  // innerText on detached nodes falls back to textContent in Chromium; preserve line breaks for block tags
-  clone.querySelectorAll("br").forEach((br) => br.replaceWith("\n"));
-  clone.querySelectorAll("p, div, li, h1, h2, h3, h4, h5, h6, tr, section").forEach((block) => {
-    block.prepend(document.createTextNode("\n"));
-    block.append(document.createTextNode("\n"));
-  });
-  return normalizeWhitespace(clone.textContent || "");
+  return collectTextWithBlockBreaks(clone);
 }
 
 function queryFirstText(selectors: string[]): string | undefined {
@@ -283,11 +306,24 @@ function extractPageContent(): ExtractedPageJd {
   return buildExtractedResult(formatFocusedJd(cleanedBody, meta), meta, domClosedReason);
 }
 
-// Listen for messages from background script or popup
-chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
-  if (request.action === "EXTRACT_JD") {
-    const data = extractPageContent();
-    sendResponse(data);
-  }
-  return true;
-});
+// Listen for messages from background script or popup (register once even if dynamically re-injected)
+const EXTRACT_LISTENER_KEY = "__jobHuntingExtractListenerRegistered";
+if (!(window as unknown as Record<string, boolean>)[EXTRACT_LISTENER_KEY]) {
+  (window as unknown as Record<string, boolean>)[EXTRACT_LISTENER_KEY] = true;
+  chrome.runtime.onMessage.addListener((request, _sender, sendResponse) => {
+    if (request?.action === "EXTRACT_JD") {
+      try {
+        const data = extractPageContent();
+        sendResponse(data);
+      } catch (err) {
+        sendResponse({
+          text: "",
+          url: window.location.href,
+          title: document.title,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return false;
+  });
+}

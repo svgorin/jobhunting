@@ -116,17 +116,43 @@ function buildErrorNotification(data: PostJobResponse, httpStatus: number): { ti
   };
 }
 
+const TAB_EXTRACT_TIMEOUT_MS = 5000;
+const AGENT_REQUEST_TIMEOUT_MS = 90000;
+
+function sendMessageWithTimeout<T>(tabId: number, message: unknown, timeoutMs = TAB_EXTRACT_TIMEOUT_MS): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Page extraction timed out after ${Math.round(timeoutMs / 1000)}s.`));
+    }, timeoutMs);
+
+    chrome.tabs
+      .sendMessage(tabId, message)
+      .then((res) => {
+        clearTimeout(timer);
+        resolve(res as T);
+      })
+      .catch((err) => {
+        clearTimeout(timer);
+        reject(err);
+      });
+  });
+}
+
 async function handleCaptureFromTab(tabId: number) {
   try {
     let response: ExtractedPageJd | undefined;
     try {
-      response = await chrome.tabs.sendMessage(tabId, { action: "EXTRACT_JD" });
+      response = await sendMessageWithTimeout<ExtractedPageJd>(tabId, { action: "EXTRACT_JD" });
     } catch {
       await chrome.scripting.executeScript({
         target: { tabId },
         files: ["content.js"],
       });
-      response = await chrome.tabs.sendMessage(tabId, { action: "EXTRACT_JD" });
+      response = await sendMessageWithTimeout<ExtractedPageJd>(tabId, { action: "EXTRACT_JD" });
+    }
+
+    if (response?.error) {
+      throw new Error(`Page extraction failed: ${response.error}`);
     }
 
     if (response?.isClosed) {
@@ -158,16 +184,24 @@ async function handleCaptureFromTab(tabId: number) {
 
     showNotification("Processing", "Sending job description to Agent at localhost:5005...");
 
-    const apiResponse = await fetch(`${API_BASE}/api/job-description`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        content: response.text,
-        sourceUrl: response.url,
-      }),
-    });
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), AGENT_REQUEST_TIMEOUT_MS);
+    let apiResponse: Response;
+    try {
+      apiResponse = await fetch(`${API_BASE}/api/job-description`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          content: response.text,
+          sourceUrl: response.url,
+        }),
+      });
+    } finally {
+      clearTimeout(timer);
+    }
 
     const data = await parseApiJson(apiResponse);
 

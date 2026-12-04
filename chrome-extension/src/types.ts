@@ -7,6 +7,7 @@ export interface ExtractedPageJd {
   locationHint?: string;
   isClosed?: boolean;
   closedReason?: string;
+  error?: string;
 }
 
 export interface JobApplication {
@@ -89,6 +90,7 @@ export interface PostJobResponse {
   missingFields?: string[] | null;
   restrictionViolations?: RestrictionViolation[] | null;
   missingRequirements?: MissingRequirement[] | null;
+  processingTimeMs?: number;
 }
 
 export interface AgentStatusResponse {
